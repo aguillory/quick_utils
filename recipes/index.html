@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Tabular Recipe &amp; Formulation Cards</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="css/styles.css">
+    <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js" defer></script>
+</head>
+<body class="print-size-letter">
+    <div class="app-shell">
+        <header class="top-bar">
+            <div class="top-bar-inner">
+                <div class="brand-group">
+                    <a href="../index.html" class="back-link" title="Back to Utilities Index" aria-label="Back to Utilities Index">
+                        <i class="fas fa-arrow-left"></i>
+                    </a>
+                    <div class="brand-title-wrap">
+                        <h1 class="brand-title">
+                            <span><i class="fas fa-table"></i> Tabular Recipe Cards</span>
+                            <span id="env-badge" class="env-badge">TEST DB</span>
+                        </h1>
+                        <p class="brand-sub">Cooking for Engineers-style recipes, soap &amp; cosmetic formulations</p>
+                    </div>
+                </div>
+
+                <div class="top-actions">
+                    <div id="sync-pill" class="sync-pill hide-in-handsfree" title="Firestore sync status">
+                        <span class="sync-dot"></span>
+                        <span id="sync-text">Connecting...</span>
+                    </div>
+
+                    <button type="button" id="btn-open-library" class="btn btn-dark hide-in-handsfree">
+                        <i class="fas fa-book-open"></i> Library
+                    </button>
+
+                    <button type="button" id="btn-save-cloud" class="btn btn-emerald hide-in-handsfree">
+                        <i class="fas fa-cloud-arrow-up"></i> Save
+                    </button>
+
+                    <select id="select-load-sample" class="hide-in-handsfree" aria-label="Load sample recipe or new blank" style="width: auto; min-width: 165px; background: #334155; color: #ffffff; border-color: rgba(255,255,255,0.2);">
+                        <option value="">Load Sample...</option>
+                        <option value="sample_espresso_brownies">Sample: Espresso Brownies</option>
+                        <option value="sample_goat_milk_soap">Sample: Goat Milk Soap</option>
+                        <option value="__new_blank__">+ New Blank Recipe</option>
+                    </select>
+
+                    <label class="handsfree-toggle" title="Keep screen awake and tap steps to check off">
+                        <input type="checkbox" id="toggle-handsfree">
+                        <span><i class="fas fa-hand-pointer"></i> Hands-Free</span>
+                    </label>
+                </div>
+            </div>
+        </header>
+
+        <div class="mobile-pane-tabs" role="tablist" aria-label="Mobile workspace view">
+            <button type="button" class="mobile-tab-btn active" data-mobile-tab="builder">
+                <i class="fas fa-sliders"></i> Builder
+            </button>
+            <button type="button" class="mobile-tab-btn" data-mobile-tab="preview">
+                <i class="fas fa-table-cells"></i> Live Card
+            </button>
+        </div>
+
+        <main id="workspace" class="workspace" data-mobile-view="builder">
+            <!-- LEFT: BUILDER CONTROLS -->
+            <section class="builder-pane" aria-label="Recipe Builder">
+                <!-- Card Header & Footer Metadata -->
+                <div class="panel-card">
+                    <div class="panel-header">
+                        <h2 class="panel-title"><i class="fas fa-heading"></i> Card Header &amp; Footer</h2>
+                        <button type="button" id="btn-save-copy-inline" class="btn btn-outline btn-compact" title="Save as new copy in Firestore">
+                            <i class="fas fa-copy"></i> Copy
+                        </button>
+                    </div>
+                    <div class="form-grid">
+                        <div>
+                            <label class="field-label" for="input-title">Recipe / Formulation Title</label>
+                            <input type="text" id="input-title" placeholder="e.g., Classic Espresso Brownies">
+                        </div>
+
+                        <div class="form-row-2">
+                            <div>
+                                <label class="field-label" for="select-category">Category</label>
+                                <select id="select-category">
+                                    <option value="Cooking">Cooking</option>
+                                    <option value="Baking">Baking</option>
+                                    <option value="Soap">Soap</option>
+                                    <option value="Lotion/Cosmetics">Lotion/Cosmetics</option>
+                                    <option value="__custom__">Custom Category...</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="field-label" for="input-yield">Yield</label>
+                                <input type="text" id="input-yield" placeholder="e.g., 8 bars (1000 g batch)">
+                            </div>
+                        </div>
+
+                        <div id="custom-category-wrap" style="display: none;">
+                            <label class="field-label" for="input-custom-category">Custom Category Name</label>
+                            <input type="text" id="input-custom-category" placeholder="Enter custom category">
+                        </div>
+
+                        <div>
+                            <label class="field-label" for="input-accent-color">Card Accent Color</label>
+                            <div class="color-row">
+                                <input type="color" id="input-accent-color" class="color-input" value="#2e8b3c" aria-label="Accent color picker">
+                                <div id="accent-swatches" class="color-row"></div>
+                            </div>
+                        </div>
+
+                        <div>
+                            <label class="field-label" for="input-header-notes">Optional Header Notes</label>
+                            <textarea id="input-header-notes" rows="2" placeholder="Optional intro, safety PPE, or batch notes (hidden if blank)"></textarea>
+                        </div>
+
+                        <div>
+                            <label class="field-label" for="input-footer-notes">Optional Footer Notes</label>
+                            <textarea id="input-footer-notes" rows="2" placeholder="Optional cure, storage, or serving notes (hidden if blank)"></textarea>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Prep Banners -->
+                <div class="panel-card">
+                    <div class="panel-header">
+                        <h2 class="panel-title"><i class="fas fa-bars"></i> Prep Banners (Top Full-Width)</h2>
+                    </div>
+                    <div class="add-row">
+                        <input type="text" id="input-new-prep" placeholder="Type prep step and press Enter...">
+                        <button type="button" id="btn-add-prep" class="btn btn-primary btn-compact" title="Add prep banner">
+                            <i class="fas fa-plus"></i>
+                        </button>
+                    </div>
+                    <ul id="prep-list" class="item-list"></ul>
+                </div>
+
+                <!-- Ingredients & Visual Step Merger -->
+                <div class="panel-card">
+                    <div class="panel-header">
+                        <h2 class="panel-title"><i class="fas fa-flask"></i> Ingredients &amp; Step Merger</h2>
+                        <span id="selected-count-badge" class="step-badge">0 selected</span>
+                    </div>
+                    <div class="add-row">
+                        <input type="text" id="input-new-ingredient" placeholder="e.g., 1/3 cup (80 g) cocoa powder + Enter">
+                        <button type="button" id="btn-add-ingredient" class="btn btn-primary btn-compact" title="Add ingredient row">
+                            <i class="fas fa-plus"></i>
+                        </button>
+                    </div>
+                    <p class="helper-hint">Wrap fixed numbers in <code>{braces}</code> to lock them against batch scaling.</p>
+                    <ul id="ingredient-list" class="item-list"></ul>
+
+                    <div id="root-actions-section" style="margin-top: 0.75rem; display: none;">
+                        <span class="field-label">Active Root Steps (Merge Further)</span>
+                        <ul id="root-action-list" class="item-list"></ul>
+                    </div>
+
+                    <div class="merge-bar">
+                        <button type="button" id="btn-merge-selected" class="btn btn-emerald" disabled>
+                            <i class="fas fa-code-merge"></i> Merge Selected into Action
+                        </button>
+                        <button type="button" id="btn-clear-selection" class="btn btn-outline btn-compact" disabled>
+                            Clear
+                        </button>
+                    </div>
+                    <p class="helper-hint">Non-adjacent selections auto-reorder cleanly. Click any Action cell on the card to edit, chain, or ungroup it.</p>
+                </div>
+            </section>
+
+            <!-- RIGHT: LIVE INTERACTIVE PREVIEW & SCALER -->
+            <section class="preview-pane" aria-label="Live Recipe Preview">
+                <!-- Hands-Free Sticky Control Bar -->
+                <div class="handsfree-bar">
+                    <div style="display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap;">
+                        <strong><i class="fas fa-kitchen-set"></i> Hands-Free Mode</strong>
+                        <span id="handsfree-scale-badge" class="step-badge">1x</span>
+                        <span id="wakelock-badge" class="wakelock-badge">
+                            <i class="fas fa-sun"></i> <span>Screen Awake</span>
+                        </span>
+                    </div>
+                    <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+                        <button type="button" id="btn-clear-checks" class="btn btn-dark btn-compact">
+                            <i class="fas fa-rotate-left"></i> Clear Checks
+                        </button>
+                        <button type="button" id="btn-exit-handsfree" class="btn btn-emerald btn-compact">
+                            <i class="fas fa-pen"></i> Exit Hands-Free
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Scaling, Print & Export Toolbar -->
+                <div class="toolbar-card">
+                    <div class="toolbar-row">
+                        <div class="scale-group" role="group" aria-label="Batch scaling multipliers">
+                            <span class="field-label" style="margin: 0 0.25rem 0 0;">Scale:</span>
+                            <button type="button" class="scale-btn" data-scale="0.5">0.5x</button>
+                            <button type="button" class="scale-btn active" data-scale="1">1x</button>
+                            <button type="button" class="scale-btn" data-scale="1.5">1.5x</button>
+                            <button type="button" class="scale-btn" data-scale="2">2x</button>
+                            <button type="button" class="scale-btn" data-scale="3">3x</button>
+
+                            <label class="scale-input-wrap" title="Custom batch multiplier">
+                                <span style="font-size: 0.78rem; font-weight: 700; color: var(--text-muted);">Nx</span>
+                                <input type="number" id="input-custom-scale" step="any" min="0.05" value="1" aria-label="Custom multiplier">
+                            </label>
+
+                            <label id="target-grams-wrap" class="scale-input-wrap" title="Target total weight in grams (enabled when every ingredient specifies grams)">
+                                <span style="font-size: 0.78rem; font-weight: 700; color: var(--text-muted);">Target (g)</span>
+                                <input type="number" id="input-target-grams" step="any" min="1" placeholder="g" aria-label="Target total weight in grams">
+                            </label>
+                        </div>
+                    </div>
+
+                    <div class="toolbar-row">
+                        <div class="export-group">
+                            <select id="select-print-size" aria-label="Print layout size">
+                                <option value="letter">Print: Full Page (Letter)</option>
+                                <option value="card-4x6">Print: Index Card 4x6&quot; Landscape</option>
+                                <option value="card-5x7">Print: Index Card 5x7&quot; Landscape</option>
+                            </select>
+                            <button type="button" id="btn-print" class="btn btn-outline btn-compact">
+                                <i class="fas fa-print"></i> Print
+                            </button>
+                            <button type="button" id="btn-export-png" class="btn btn-outline btn-compact">
+                                <i class="fas fa-image"></i> PNG
+                            </button>
+                            <button type="button" id="btn-copy-png" class="btn btn-outline btn-compact">
+                                <i class="fas fa-clipboard"></i> Copy Image
+                            </button>
+                            <button type="button" id="btn-export-json" class="btn btn-outline btn-compact">
+                                <i class="fas fa-file-export"></i> JSON
+                            </button>
+                            <label class="btn btn-outline btn-compact" style="cursor: pointer;">
+                                <i class="fas fa-file-import"></i> Import JSON
+                                <input type="file" id="input-import-json" accept=".json,application/json" style="display: none;">
+                            </label>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="validation-banner" class="validation-banner" style="display: none;"></div>
+
+                <!-- Rendered Recipe Card -->
+                <article id="recipe-card-capture" class="card-capture-wrap">
+                    <header class="recipe-card-header">
+                        <div class="recipe-card-title-block">
+                            <span id="card-category" class="recipe-card-category">Baking</span>
+                            <h2 id="card-title" class="recipe-card-title">Classic Espresso Brownies</h2>
+                        </div>
+                        <div id="card-yield" class="recipe-card-yield"></div>
+                    </header>
+
+                    <div id="card-header-notes" class="recipe-header-notes" style="display: none;"></div>
+
+                    <div class="card-table-scroll">
+                        <table id="card-table" class="cfe-table">
+                            <tbody id="card-tbody"></tbody>
+                        </table>
+                    </div>
+                </article>
+            </section>
+        </main>
+    </div>
+
+    <!-- MODAL: MERGE / EDIT / CHAIN ACTION STEP -->
+    <div id="action-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="action-modal-title">
+        <div class="modal-dialog">
+            <div class="modal-head">
+                <h3 id="action-modal-title">Action Step</h3>
+                <button type="button" id="btn-close-action-modal" class="icon-btn" aria-label="Close modal">
+                    <i class="fas fa-xmark"></i>
+                </button>
+            </div>
+            <div class="modal-body">
+                <div id="action-modal-context" style="font-size: 0.85rem; color: var(--text-muted);"></div>
+                <div>
+                    <label class="field-label" for="action-modal-text">Step Instructions (multiline breaks preserved)</label>
+                    <textarea id="action-modal-text" rows="4" placeholder="e.g., bake in 8x8 pan&#10;350°F (175°C)&#10;28 to 32 min"></textarea>
+                </div>
+            </div>
+            <div class="modal-foot" id="action-modal-foot"></div>
+        </div>
+    </div>
+
+    <!-- MODAL: FIRESTORE RECIPE LIBRARY -->
+    <div id="library-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="library-modal-title">
+        <div class="modal-dialog is-wide">
+            <div class="modal-head">
+                <h3 id="library-modal-title"><i class="fas fa-book-open"></i> Recipe &amp; Formulation Library</h3>
+                <button type="button" id="btn-close-library" class="icon-btn" aria-label="Close library">
+                    <i class="fas fa-xmark"></i>
+                </button>
+            </div>
+            <div class="modal-body">
+                <div class="form-row-2">
+                    <input type="text" id="library-search" placeholder="Search by title or ingredient...">
+                    <select id="library-category-filter">
+                        <option value="all">All Categories</option>
+                    </select>
+                </div>
+
+                <div style="display: flex; flex-wrap: wrap; gap: 0.5rem;">
+                    <button type="button" id="btn-lib-save" class="btn btn-emerald btn-compact">
+                        <i class="fas fa-cloud-arrow-up"></i> Save Current
+                    </button>
+                    <button type="button" id="btn-lib-save-copy" class="btn btn-primary btn-compact">
+                        <i class="fas fa-copy"></i> Save as Copy
+                    </button>
+                    <button type="button" id="btn-lib-export-all" class="btn btn-outline btn-compact">
+                        <i class="fas fa-download"></i> Export Library JSON
+                    </button>
+                    <label class="btn btn-outline btn-compact" style="cursor: pointer;">
+                        <i class="fas fa-upload"></i> Import JSON
+                        <input type="file" id="input-lib-import-json" accept=".json,application/json" style="display: none;">
+                    </label>
+                </div>
+
+                <div id="library-list" class="library-list"></div>
+            </div>
+        </div>
+    </div>
+
+    <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
+
+    <script type="module" src="js/app.js"></script>
+</body>
+</html>

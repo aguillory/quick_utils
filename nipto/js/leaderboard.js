@@ -61,161 +61,32 @@ export function drawLeaderboard(points, isPriorWeek = false, weekTitle = '') {
     }
 }
 
-// Renders the Boys' Allowance Bank (Ayden & DJ only)
+// Renders the Boys' Allowance Bank (Ayden & DJ only) - read-only balances.
+// Payouts, $ adjustments, and history live in the Admin Console (chat-admin.html).
 export function renderAllowanceUI() {
     const container = document.getElementById('allowanceCardsContainer');
     if (!container) return;
 
-    const ledger = state.allowanceLedger || { ayden: { unpaidPoints: 0, payoutHistory: [] }, dj: { unpaidPoints: 0, payoutHistory: [] } };
-    const aydenUnpaid = ledger.ayden?.unpaidPoints || 0;
-    const djUnpaid = ledger.dj?.unpaidPoints || 0;
-    const aydenDollars = (aydenUnpaid * 0.05).toFixed(2);
-    const djDollars = (djUnpaid * 0.05).toFixed(2);
+    const ledger = state.allowanceLedger || { ayden: { unpaidPoints: 0 }, dj: { unpaidPoints: 0 } };
+    const row = (name, colorVar, pts) => `
+            <div style="display: flex; justify-content: space-between; align-items: center; background: var(--card-bg); padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border-color);">
+                <span style="font-weight: 800; font-size: 13px; color: var(${colorVar});">${name}</span>
+                <span style="font-size: 12px; font-weight: 700; color: var(--text-main);">
+                    Owed: <span style="color: var(--success); font-weight: 800;">$${(pts * 0.05).toFixed(2)}</span> (${pts} pts)
+                </span>
+            </div>`;
+    const aydenRow = row('Ayden', '--user-ayden', ledger.ayden?.unpaidPoints || 0);
+    const djRow = row('DJ', '--user-dj', ledger.dj?.unpaidPoints || 0);
 
-    const html = `
+    container.innerHTML = `
     <div class="allowance-bank-box" style="margin-top: 15px; padding: 12px; border-radius: 10px; background: rgba(37, 99, 235, 0.04); border: 1px solid rgba(37, 99, 235, 0.2);">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; flex-wrap: wrap; gap: 6px;">
-            <h4 style="margin: 0; font-size: 13px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--primary);">
-                &#x1F4B0; Boys' Allowance Bank (5 pts = $0.25)
-            </h4>
-            <button class="action-btn" onclick="togglePayoutHistory()" style="padding: 2px 8px; font-size: 11px;">
-                History &#x25BC;
-            </button>
-        </div>
-
-        <div style="display: flex; flex-direction: column; gap: 10px;">
-            <!-- Ayden Card -->
-            <div style="display: flex; justify-content: space-between; align-items: center; background: var(--card-bg); padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border-color);">
-                <div>
-                    <span style="font-weight: 800; font-size: 13px; color: var(--user-ayden);">Ayden</span>
-                    <div style="font-size: 12px; font-weight: 700; color: var(--text-main); margin-top: 2px;">
-                        Owed: <span style="color: var(--success); font-weight: 800;">$${aydenDollars}</span> (${aydenUnpaid} pts)
-                    </div>
-                </div>
-                <div style="display: flex; gap: 6px;">
-                    <button class="action-btn save-mode" onclick="payoutBoy('ayden')" style="padding: 4px 8px; font-size: 11px; background: var(--success);" title="Mark Ayden Paid Up">
-                        &#x2714; Paid Up
-                    </button>
-                    <button class="action-btn" onclick="openAllowanceAdjustModal('ayden')" style="padding: 4px 8px; font-size: 11px;" title="Adjust points">
-                        +/-
-                    </button>
-                </div>
-            </div>
-
-            <!-- DJ Card -->
-            <div style="display: flex; justify-content: space-between; align-items: center; background: var(--card-bg); padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border-color);">
-                <div>
-                    <span style="font-weight: 800; font-size: 13px; color: var(--user-dj);">DJ</span>
-                    <div style="font-size: 12px; font-weight: 700; color: var(--text-main); margin-top: 2px;">
-                        Owed: <span style="color: var(--success); font-weight: 800;">$${djDollars}</span> (${djUnpaid} pts)
-                    </div>
-                </div>
-                <div style="display: flex; gap: 6px;">
-                    <button class="action-btn save-mode" onclick="payoutBoy('dj')" style="padding: 4px 8px; font-size: 11px; background: var(--success);" title="Mark DJ Paid Up">
-                        &#x2714; Paid Up
-                    </button>
-                    <button class="action-btn" onclick="openAllowanceAdjustModal('dj')" style="padding: 4px 8px; font-size: 11px;" title="Adjust points">
-                        +/-
-                    </button>
-                </div>
-            </div>
-        </div>
-
-        <!-- Collapsible Payout History -->
-        <div id="allowancePayoutHistory" style="display: none; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border-color); max-height: 200px; overflow-y: auto;">
-            <div style="font-size: 11px; font-weight: 800; color: var(--text-muted); text-transform: uppercase; margin-bottom: 6px;">Payout &amp; Adjustment History</div>
-            ${renderPayoutHistoryRows(ledger)}
+        <h4 style="margin: 0 0 10px 0; font-size: 13px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--primary);">
+            &#x1F4B0; Boys' Allowance Bank (5 pts = $0.25)
+        </h4>
+        <div style="display: flex; flex-direction: column; gap: 10px;">${aydenRow}${djRow}
         </div>
     </div>
     `;
-
-    container.innerHTML = html;
-}
-
-function renderPayoutHistoryRows(ledger) {
-    const combined = [];
-    (ledger.ayden?.payoutHistory || []).forEach(p => combined.push({ boy: 'Ayden', ...p }));
-    (ledger.dj?.payoutHistory || []).forEach(p => combined.push({ boy: 'DJ', ...p }));
-
-    combined.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
-
-    if (combined.length === 0) {
-        return '<div style="font-size: 11px; color: var(--text-muted); font-style: italic;">No payouts recorded yet.</div>';
-    }
-
-    return combined.slice(0, 10).map(item => {
-        const d = new Date(item.timestamp);
-        const dateStr = d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-        if (item.amount !== undefined) {
-            return `
-            <div style="font-size: 11px; display: flex; justify-content: space-between; padding: 3px 0; border-bottom: 1px solid rgba(0,0,0,0.03);">
-                <span><strong>${item.boy}</strong> paid <strong>$${item.amount.toFixed(2)}</strong> (${item.points} pts)</span>
-                <span style="color: var(--text-muted);">${dateStr}</span>
-            </div>
-            `;
-        } else {
-            return `
-            <div style="font-size: 11px; display: flex; justify-content: space-between; padding: 3px 0; border-bottom: 1px solid rgba(0,0,0,0.03);">
-                <span><strong>${item.boy}</strong> adjust: ${item.deltaPoints > 0 ? '+' : ''}${item.deltaPoints} pts (${escapeHtml(item.note || 'Manual')})</span>
-                <span style="color: var(--text-muted);">${dateStr}</span>
-            </div>
-            `;
-        }
-    }).join('');
-}
-
-export function togglePayoutHistory() {
-    const el = document.getElementById('allowancePayoutHistory');
-    if (!el) return;
-    el.style.display = el.style.display === 'none' ? 'block' : 'none';
-}
-
-export async function payoutBoy(boyKey) {
-    const boyName = boyKey === 'ayden' ? 'Ayden' : 'DJ';
-    const ledger = state.allowanceLedger || {};
-    const boy = ledger[boyKey];
-    if (!boy || boy.unpaidPoints <= 0) {
-        alert(`${boyName} does not have any unpaid points to pay out.`);
-        return;
-    }
-
-    const dollars = (boy.unpaidPoints * 0.05).toFixed(2);
-    if (!confirm(`Mark ${boyName} as paid up for $${dollars} (${boy.unpaidPoints} pts)?`)) return;
-
-    const currentUserName = ALL_USERS.find(u => u.uid === state.activeUsers[0])?.name || 'Admin';
-    await api.payoutAllowance(boyKey, currentUserName);
-    showToast("payout", `${boyName} paid up: $${dollars}!`, 0, currentUserName);
-}
-
-export function openAllowanceAdjustModal(boyKey) {
-    const modal = document.getElementById('allowanceAdjustModal');
-    if (!modal) return;
-    document.getElementById('allowanceAdjustBoyKey').value = boyKey;
-    document.getElementById('allowanceAdjustBoyName').textContent = boyKey === 'ayden' ? 'Ayden' : 'DJ';
-    document.getElementById('allowanceAdjustDelta').value = '';
-    document.getElementById('allowanceAdjustNote').value = '';
-    modal.style.display = 'flex';
-}
-
-export function closeAllowanceAdjustModal() {
-    const modal = document.getElementById('allowanceAdjustModal');
-    if (modal) modal.style.display = 'none';
-}
-
-export async function submitAllowanceAdjust() {
-    const boyKey = document.getElementById('allowanceAdjustBoyKey').value;
-    const delta = parseInt(document.getElementById('allowanceAdjustDelta').value, 10);
-    const note = document.getElementById('allowanceAdjustNote').value.trim();
-
-    if (isNaN(delta) || delta === 0) {
-        alert("Please enter a valid non-zero point adjustment (e.g. +50 or -20).");
-        return;
-    }
-
-    const currentUserName = ALL_USERS.find(u => u.uid === state.activeUsers[0])?.name || 'Admin';
-    await api.adjustAllowancePoints(boyKey, delta, note, currentUserName);
-    closeAllowanceAdjustModal();
-    showToast("adjust", `Adjusted ${boyKey === 'ayden' ? 'Ayden' : 'DJ'} by ${delta > 0 ? '+' : ''}${delta} pts`, 0, currentUserName);
 }
 
 // ==========================================
@@ -701,11 +572,6 @@ export async function updateLeaderboardUI() {
 // Bind to window for HTML onclicks
 if (typeof window !== 'undefined') {
     window.renderAllowanceUI = renderAllowanceUI;
-    window.togglePayoutHistory = togglePayoutHistory;
-    window.payoutBoy = payoutBoy;
-    window.openAllowanceAdjustModal = openAllowanceAdjustModal;
-    window.closeAllowanceAdjustModal = closeAllowanceAdjustModal;
-    window.submitAllowanceAdjust = submitAllowanceAdjust;
     window.setDoneTodayView = setDoneTodayView;
     window.changeDoneWeekOffset = changeDoneWeekOffset;
     window.resetDoneWeekToCurrent = resetDoneWeekToCurrent;

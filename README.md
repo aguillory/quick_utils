@@ -15,6 +15,7 @@ This will be some quick utilities for me during my projects... These will likely
 * **[Nipto Chat Audit Log](https://aguillory.github.io/quick_utils/nipto/chat-admin.html)** – Audit log of deleted and edited messages.
 
 ### 🔓 Open Utilities
+* **[Tabular Recipe & Formulation Cards](https://aguillory.github.io/quick_utils/recipes/index.html)** – Cooking for Engineers-style recipe builder, batch scaler, and printable kitchen cards.
 * **[Grocery Price Book & Deal Tracker](https://aguillory.github.io/quick_utils/grocery-tracker/index.html)** – Monroe weekly circular comparison, deal math, and Price Book.
 * **[Clean Kitchen Scale](https://aguillory.github.io/quick_utils/kitchen-percents.html)** – Visual ingredient percentages and measurements.
 * **[LM Pectin Calculator](https://aguillory.github.io/quick_utils/lm_calc.html)** – Advanced jam and jelly formulation.

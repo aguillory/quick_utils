@@ -255,6 +255,22 @@
         <button type="button" class="nav-tab" id="adminTabBtn-gemini" onclick="switchAdminTab('gemini')" role="tab" aria-selected="false">
             &#x2728; Gemini Activity Log
         </button>
+        <button type="button" class="nav-tab" id="adminTabBtn-allowance" onclick="switchAdminTab('allowance')" role="tab" aria-selected="false">
+            &#x1F4B0; Allowance Bank
+        </button>
+    </div>
+
+    <!-- TAB 3: BOYS' ALLOWANCE BANK -->
+    <div id="adminPane-allowance" style="display:none;">
+        <div class="admin-card">
+            <h3 style="margin:0 0 4px 0;">&#x1F4B0; Boys' Allowance Bank</h3>
+            <p class="stat" style="margin:0 0 12px 0;">1 pt = $0.05. Adjustments are entered in dollars (rounded to the nearest $0.05).</p>
+            <div id="allowanceAdminCards" style="display:flex; flex-direction:column; gap:12px;">Loading...</div>
+        </div>
+        <div class="admin-card">
+            <h3 style="margin:0 0 8px 0;">Payout &amp; Adjustment History</h3>
+            <div id="allowanceAdminHistory" class="stat">Loading...</div>
+        </div>
     </div>
 
     <!-- TAB 1: CHAT & CATEGORIES -->
@@ -391,15 +407,14 @@ function isInternalLockedCat(name) {
 }
 
 function switchAdminTab(tab) {
-    const isChat = tab === 'chat';
-    document.getElementById('adminPane-chat').style.display = isChat ? 'block' : 'none';
-    document.getElementById('adminPane-gemini').style.display = isChat ? 'none' : 'block';
-    document.getElementById('adminTabBtn-chat').classList.toggle('active', isChat);
-    document.getElementById('adminTabBtn-gemini').classList.toggle('active', !isChat);
-    document.getElementById('adminTabBtn-chat').setAttribute('aria-selected', String(isChat));
-    document.getElementById('adminTabBtn-gemini').setAttribute('aria-selected', String(!isChat));
+    ['chat', 'gemini', 'allowance'].forEach(t => {
+        const on = t === tab;
+        document.getElementById('adminPane-' + t).style.display = on ? 'block' : 'none';
+        document.getElementById('adminTabBtn-' + t).classList.toggle('active', on);
+        document.getElementById('adminTabBtn-' + t).setAttribute('aria-selected', String(on));
+    });
 
-    if (!isChat && !geminiLogsLoaded) {
+    if (tab === 'gemini' && !geminiLogsLoaded) {
         loadGeminiLogs(false);
     }
 }
@@ -964,10 +979,111 @@ function exportGeminiLogsJson() {
 }
 
 // ==========================================
+// BOYS' ALLOWANCE BANK (TAB 3) - admin-only payouts & $ adjustments
+// ==========================================
+const ALLOWANCE_BOYS = [{ key: 'ayden', name: 'Ayden' }, { key: 'dj', name: 'DJ' }];
+let allowanceLedger = null;
+const allowanceRef = () => window.getNiptoCollection('allowance_ledger').doc('boys');
+
+function renderAllowanceAdmin() {
+    const cards = document.getElementById('allowanceAdminCards');
+    const hist = document.getElementById('allowanceAdminHistory');
+    if (!cards || !hist || !allowanceLedger) return;
+
+    cards.innerHTML = ALLOWANCE_BOYS.map(b => {
+        const pts = allowanceLedger[b.key]?.unpaidPoints || 0;
+        return `
+        <div style="border:1px solid var(--border-color); border-radius:10px; padding:12px; display:flex; flex-direction:column; gap:10px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                <div><strong style="font-size:15px;">${b.name}</strong>
+                    <span class="stat"> owed <strong style="color:var(--success);">$${(pts * 0.05).toFixed(2)}</strong> (${pts} pts)</span></div>
+                <button type="button" class="pill active" style="min-height:44px;" onclick="adminPayoutBoy('${b.key}')">&#x2714; Mark Paid Up</button>
+            </div>
+            <div class="admin-bar">
+                <input type="number" step="0.05" id="allowAdjAmt-${b.key}" placeholder="$ +/- (e.g. 2.50 or -1.00)" style="width:190px; padding:8px 10px; border-radius:8px; border:1px solid var(--border-color); background:var(--bg-color); color:var(--text-main); min-height:44px;">
+                <input type="text" id="allowAdjNote-${b.key}" placeholder="Reason (required)">
+                <button type="button" class="pill" style="min-height:44px;" onclick="adminAdjustBoy('${b.key}')">Apply $ Adjustment</button>
+            </div>
+        </div>`;
+    }).join('');
+
+    const combined = [];
+    ALLOWANCE_BOYS.forEach(b => (allowanceLedger[b.key]?.payoutHistory || []).forEach(p => combined.push({ boy: b.name, ...p })));
+    combined.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+    if (!combined.length) { hist.innerHTML = '<em>No payouts or adjustments recorded yet.</em>'; return; }
+    const rows = combined.map(item => {
+        let desc;
+        if (item.amount !== undefined) {
+            desc = `<strong>${esc(item.boy)}</strong> paid <strong>$${Number(item.amount).toFixed(2)}</strong> (${item.points} pts)`;
+        } else {
+            const dollars = item.deltaDollars !== undefined ? Number(item.deltaDollars) : Number(item.deltaPoints || 0) * 0.05;
+            desc = `<strong>${esc(item.boy)}</strong> adjust ${dollars >= 0 ? '+' : '-'}$${Math.abs(dollars).toFixed(2)} (${item.deltaPoints > 0 ? '+' : ''}${item.deltaPoints} pts) &mdash; ${esc(item.note || 'Manual')}`;
+        }
+        const by = esc(item.paidBy || item.adjustedBy || '');
+        return `<div style="display:flex; justify-content:space-between; gap:10px; padding:6px 0; border-bottom:1px solid var(--border-color); font-size:12px;">
+            <span>${desc}</span><span style="white-space:nowrap;">${fmt(ms(item.timestamp))}${by ? ' &middot; ' + by : ''}</span></div>`;
+    }).join('');
+    hist.innerHTML = rows;
+}
+
+async function adminPayoutBoy(boyKey) {
+    const b = ALLOWANCE_BOYS.find(x => x.key === boyKey);
+    const pts = allowanceLedger?.[boyKey]?.unpaidPoints || 0;
+    if (pts <= 0) { alert(`${b.name} has nothing owed.`); return; }
+    if (!confirm(`Mark ${b.name} paid up for $${(pts * 0.05).toFixed(2)} (${pts} pts)?`)) return;
+    try {
+        await window.db.runTransaction(async tx => {
+            const snap = await tx.get(allowanceRef());
+            const data = snap.data() || {};
+            const boy = data[boyKey] || { unpaidPoints: 0, payoutHistory: [] };
+            const unpaid = boy.unpaidPoints || 0;
+            if (unpaid <= 0) return;
+            const entry = { id: 'payout_' + Date.now(), timestamp: new Date().toISOString(), points: unpaid,
+                amount: parseFloat((unpaid * 0.05).toFixed(2)), paidBy: 'Parent (admin page)' };
+            tx.update(allowanceRef(), { [boyKey + '.unpaidPoints']: 0, [boyKey + '.payoutHistory']: [entry, ...(boy.payoutHistory || [])] });
+        });
+    } catch (e) { alert('Payout failed: ' + e.message); }
+}
+
+async function adminAdjustBoy(boyKey) {
+    const b = ALLOWANCE_BOYS.find(x => x.key === boyKey);
+    const amtEl = document.getElementById('allowAdjAmt-' + boyKey);
+    const noteEl = document.getElementById('allowAdjNote-' + boyKey);
+    const dollars = parseFloat(amtEl.value);
+    const note = noteEl.value.trim();
+    if (!Number.isFinite(dollars) || Math.abs(dollars) > 500) { alert('Enter a dollar amount between -500 and 500.'); return; }
+    const deltaPoints = Math.round(dollars / 0.05);
+    if (deltaPoints === 0) { alert('Amount must be at least $0.05.'); return; }
+    if (!note) { alert('Please enter a reason.'); return; }
+    const deltaDollars = parseFloat((deltaPoints * 0.05).toFixed(2));
+    if (!confirm(`${deltaDollars >= 0 ? 'Add' : 'Subtract'} $${Math.abs(deltaDollars).toFixed(2)} ${deltaDollars >= 0 ? 'to' : 'from'} ${b.name}?`)) return;
+    try {
+        await window.db.runTransaction(async tx => {
+            const snap = await tx.get(allowanceRef());
+            const data = snap.data() || {};
+            const boy = data[boyKey] || { unpaidPoints: 0, payoutHistory: [] };
+            const next = Math.max(0, (boy.unpaidPoints || 0) + deltaPoints);
+            const entry = { id: 'adj_' + Date.now(), timestamp: new Date().toISOString(), deltaPoints, deltaDollars,
+                newBalance: next, note, adjustedBy: 'Parent (admin page)' };
+            tx.update(allowanceRef(), { [boyKey + '.unpaidPoints']: next, [boyKey + '.payoutHistory']: [entry, ...(boy.payoutHistory || [])] });
+        });
+        amtEl.value = ''; noteEl.value = '';
+    } catch (e) { alert('Adjustment failed: ' + e.message); }
+}
+
+// ==========================================
 // STARTUP AUTH & LISTENERS
 // ==========================================
 firebase.auth().signInAnonymously().then(() => {
     initCategoryManager();
+
+    allowanceRef().onSnapshot(doc => {
+        allowanceLedger = doc.exists ? (doc.data() || {}) : { ayden: { unpaidPoints: 0, payoutHistory: [] }, dj: { unpaidPoints: 0, payoutHistory: [] } };
+        renderAllowanceAdmin();
+    }, err => {
+        const c = document.getElementById('allowanceAdminCards');
+        if (c) c.textContent = 'Error loading allowance ledger: ' + err.message;
+    });
 
     window.getNiptoCollection('chat_messages')
         .orderBy('createdAt', 'desc')
@@ -1020,6 +1136,8 @@ window.loadMoreGeminiLogs = loadMoreGeminiLogs;
 window.renderGeminiLogs = renderGeminiLogs;
 window.copyGeminiField = copyGeminiField;
 window.exportGeminiLogsJson = exportGeminiLogsJson;
+window.adminPayoutBoy = adminPayoutBoy;
+window.adminAdjustBoy = adminAdjustBoy;
 </script>
 </body>
 </html>

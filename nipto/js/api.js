@@ -1446,46 +1446,7 @@ export async function revokeAllowancePoints(userUid, points) {
     }
 }
 
-export async function payoutAllowance(boyKey, paidByName = "Admin") {
-    const boy = state.allowanceLedger[boyKey];
-    if (!boy || boy.unpaidPoints <= 0) return;
-    const unpaid = boy.unpaidPoints;
-    const dollars = (unpaid * 0.05).toFixed(2);
-    const entry = {
-        id: "payout_" + Date.now(),
-        timestamp: new Date().toISOString(),
-        points: unpaid,
-        amount: parseFloat(dollars),
-        paidBy: paidByName
-    };
-    boy.payoutHistory = boy.payoutHistory || [];
-    boy.payoutHistory.unshift(entry);
-    boy.unpaidPoints = 0;
-    await saveAllowanceLedgerToFirestore();
-    if (window.renderAllowanceUI) window.renderAllowanceUI();
-    return entry;
-}
-
-export async function adjustAllowancePoints(boyKey, deltaPoints, note = "", adjustedByName = "Admin") {
-    const boy = state.allowanceLedger[boyKey];
-    if (!boy) return;
-    const prev = boy.unpaidPoints || 0;
-    const next = Math.max(0, prev + deltaPoints);
-    boy.unpaidPoints = next;
-    const entry = {
-        id: "adj_" + Date.now(),
-        timestamp: new Date().toISOString(),
-        deltaPoints: deltaPoints,
-        newBalance: next,
-        note: note,
-        adjustedBy: adjustedByName
-    };
-    boy.payoutHistory = boy.payoutHistory || [];
-    boy.payoutHistory.unshift(entry);
-    await saveAllowanceLedgerToFirestore();
-    if (window.renderAllowanceUI) window.renderAllowanceUI();
-    return entry;
-}
+// Payouts and $ adjustments are admin-only: see chat-admin.html (Allowance Bank tab).
 
 // ==========================================
 // CONFIG & INTEGRATIONS (GEMINI & HOME ASSISTANT)
