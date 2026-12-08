@@ -49,7 +49,12 @@
                     <i class="fas fa-circle text-[8px] text-emerald-300 mr-1"></i>
                     <span id="status-text">Idle / Up to Date</span>
                 </div>
-                <button id="btn-rematch-now" class="bg-white hover:bg-emerald-50 text-emerald-800 font-bold px-3 py-1.5 rounded-lg text-xs shadow-xs transition-all flex items-center gap-1.5 border border-emerald-100" title="Re-evaluate cached weekly circular items against your current Watchlist rules">
+                <button id="btn-open-picks" type="button" class="bg-amber-400 hover:bg-amber-300 text-slate-900 font-extrabold px-3 py-1.5 rounded-lg text-xs shadow-xs transition-all flex items-center gap-1.5 border border-amber-300 min-h-[36px]" title="Open This Week's Picks shopping trip list">
+                    <i class="fas fa-basket-shopping text-slate-900"></i>
+                    <span>This Week's Picks</span>
+                    <span id="picks-count-badge" class="bg-slate-900 text-amber-300 text-[11px] font-black px-1.5 py-0.5 rounded-full leading-none">0</span>
+                </button>
+                <button id="btn-rematch-now" class="bg-white hover:bg-emerald-50 text-emerald-800 font-bold px-3 py-1.5 rounded-lg text-xs shadow-xs transition-all flex items-center gap-1.5 border border-emerald-100 min-h-[36px]" title="Re-evaluate cached weekly circular items against your current Watchlist rules">
                     <i class="fas fa-bolt text-amber-500"></i> Re-Match Raw Feed
                 </button>
             </div>
@@ -102,17 +107,17 @@
         </div>
 
         <!-- Navigation Tabs -->
-        <div class="bg-white rounded-2xl border border-slate-200 shadow-xs px-2 pt-2 flex border-b">
-            <button data-tab="pricebook" class="tab-btn active px-5 py-3 text-sm font-bold border-b-2 border-emerald-600 text-emerald-700 flex items-center gap-2">
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-xs px-2 pt-2 flex border-b overflow-x-auto custom-scrollbar">
+            <button data-tab="pricebook" class="tab-btn active px-4 sm:px-5 py-3 text-sm font-bold border-b-2 border-emerald-600 text-emerald-700 flex items-center gap-2 whitespace-nowrap">
                 <i class="fas fa-table-list"></i>
                 <span>Price Book (Spreadsheet)</span>
             </button>
-            <button data-tab="rawfeed" class="tab-btn px-5 py-3 text-sm font-semibold text-slate-500 border-b-2 border-transparent hover:text-slate-800 flex items-center gap-2">
+            <button data-tab="rawfeed" class="tab-btn px-4 sm:px-5 py-3 text-sm font-semibold text-slate-500 border-b-2 border-transparent hover:text-slate-800 flex items-center gap-2 whitespace-nowrap">
                 <i class="fas fa-compass"></i>
-                <span>Browse This Week's Raw Ads</span>
+                <span>Browse This Week's Circulars</span>
                 <span id="raw-feed-count" class="badge badge-store text-[10px] ml-1">...</span>
             </button>
-            <button data-tab="manage" class="tab-btn px-5 py-3 text-sm font-semibold text-slate-500 border-b-2 border-transparent hover:text-slate-800 flex items-center gap-2">
+            <button data-tab="manage" class="tab-btn px-4 sm:px-5 py-3 text-sm font-semibold text-slate-500 border-b-2 border-transparent hover:text-slate-800 flex items-center gap-2 whitespace-nowrap">
                 <i class="fas fa-sliders"></i>
                 <span>Watchlist & Sync Controls</span>
             </button>
@@ -184,39 +189,120 @@
         </div>
 
         <!-- ============================================================== -->
-        <!-- TAB 2: Browse This Week's Raw Ads (1-Click Track)              -->
+        <!-- TAB 2: Browse This Week's Circulars (Redesigned Browser)       -->
         <!-- ============================================================== -->
         <div id="tab-rawfeed" class="tab-content hidden space-y-4">
-            
-            <!-- Raw Ads Search Toolbar -->
-            <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-xs flex flex-wrap gap-3 items-center justify-between">
-                <div class="flex items-center gap-2">
-                    <span class="text-sm font-bold text-slate-800">Weekly Circular Discovery</span>
-                    <span class="text-xs text-slate-500">Click <b>+ Track Item</b> to instantly add any deal to your Watchlist</span>
+
+            <!-- Store Flyer Ribbon -->
+            <div class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-xs space-y-2">
+                <div class="flex items-center justify-between gap-2 flex-wrap">
+                    <span class="text-xs font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                        <i class="fas fa-store text-emerald-600"></i> Store Circulars
+                    </span>
+                    <span class="text-[11px] text-slate-400">Dollar General &amp; Target are hidden by default unless toggled</span>
                 </div>
-                <div class="flex items-center gap-3 flex-1 max-w-md">
-                    <div class="relative flex-1">
-                        <i class="fas fa-search absolute left-3 top-3 text-slate-400 text-xs"></i>
-                        <input type="text" id="raw-feed-search" placeholder="Search circular items..." class="w-full pl-9 pr-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/30" />
+                <div id="browse-store-ribbon" class="flex items-center gap-2 flex-wrap">
+                    <!-- Populated dynamically via app.js -->
+                </div>
+            </div>
+
+            <!-- Big Star / Harvest Foods Circular Image Viewer -->
+            <div id="browse-bigstar-viewer" class="hidden bg-white rounded-2xl p-4 border border-amber-200 shadow-xs space-y-3">
+                <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
+                    <div>
+                        <h3 id="bigstar-store-title" class="text-base font-bold text-slate-800 flex items-center gap-2">
+                            <i class="fas fa-images text-amber-600"></i>
+                            <span>Big Star / West Monroe Harvest Foods</span>
+                        </h3>
+                        <p id="bigstar-page-counter" class="text-xs text-slate-500 mt-0.5">Page 1 of 1</p>
                     </div>
-                    <select id="raw-feed-store" class="bg-slate-50 border border-slate-200 text-slate-700 text-xs rounded-xl px-3 py-2 font-medium">
-                        <option value="all">All Stores</option>
-                    </select>
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <div class="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-xs font-bold">
+                            <button type="button" data-bigstar-zoom="fit" class="bigstar-zoom-btn px-2.5 py-1.5 rounded-lg bg-slate-800 text-white">Fit</button>
+                            <button type="button" data-bigstar-zoom="100" class="bigstar-zoom-btn px-2.5 py-1.5 rounded-lg text-slate-600 hover:text-slate-900">100%</button>
+                            <button type="button" data-bigstar-zoom="150" class="bigstar-zoom-btn px-2.5 py-1.5 rounded-lg text-slate-600 hover:text-slate-900">150%</button>
+                            <button type="button" data-bigstar-zoom="200" class="bigstar-zoom-btn px-2.5 py-1.5 rounded-lg text-slate-600 hover:text-slate-900">200%</button>
+                        </div>
+                        <button type="button" id="btn-bigstar-prev" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold border border-slate-200 min-h-[36px]">
+                            <i class="fas fa-chevron-left mr-1"></i> Prev
+                        </button>
+                        <button type="button" id="btn-bigstar-next" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold border border-slate-200 min-h-[36px]">
+                            Next <i class="fas fa-chevron-right ml-1"></i>
+                        </button>
+                        <a id="bigstar-source-link" href="https://www.bigstarla.com/WeeklyAd/Store/3152/" target="_blank" rel="noopener noreferrer" class="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 rounded-xl text-xs font-bold border border-amber-200 min-h-[36px] inline-flex items-center gap-1">
+                            <i class="fas fa-external-link-alt"></i> Open Source
+                        </a>
+                    </div>
+                </div>
+
+                <div id="bigstar-viewport" class="bigstar-viewport custom-scrollbar">
+                    <img id="bigstar-main-img" src="" alt="Big Star / Harvest Foods Weekly Circular Page" class="bigstar-img-fit" />
+                </div>
+
+                <div id="bigstar-thumbs" class="flex items-center gap-2 overflow-x-auto custom-scrollbar pb-1">
+                    <!-- Thumbnails populated via app.js -->
                 </div>
             </div>
 
-            <!-- Raw Ads Grid -->
-            <div id="raw-feed-container" class="grid sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-                <div class="col-span-full p-12 text-center text-slate-400">
-                    <i class="fas fa-spinner fa-spin mr-2"></i> Loading raw circular items...
-                </div>
-            </div>
+            <!-- Browse Items Controls & Results -->
+            <div id="browse-items-section" class="space-y-4">
+                <!-- Department Pill Bar + Search/Sort/Layout Toolbar + Quick Filter Chips -->
+                <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-xs space-y-3">
+                    <!-- Department Filter Tabs -->
+                    <div id="browse-dept-bar" class="flex items-center gap-1.5 overflow-x-auto custom-scrollbar pb-1">
+                        <!-- Populated dynamically via app.js -->
+                    </div>
 
-            <!-- Raw Feed Pagination -->
-            <div id="raw-feed-pagination" class="flex justify-center pt-4 hidden">
-                <button id="btn-load-more-raw" class="px-5 py-2.5 bg-white hover:bg-slate-50 text-slate-700 font-bold rounded-xl text-xs border border-slate-200 shadow-xs transition-all flex items-center gap-2">
-                    <i class="fas fa-arrow-down"></i> Load More Circular Deals
-                </button>
+                    <!-- Search, Sort, View Style Row -->
+                    <div class="flex flex-wrap gap-3 items-center justify-between pt-1">
+                        <div class="relative flex-1 min-w-[210px]">
+                            <i class="fas fa-search absolute left-3.5 top-3 text-slate-400 text-xs"></i>
+                            <input type="text" id="raw-feed-search" placeholder="Search circular items, brands, or sale text..." class="w-full pl-9 pr-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:bg-white" />
+                        </div>
+
+                        <div class="flex items-center gap-2.5 flex-wrap">
+                            <select id="browse-sort" class="bg-slate-50 border border-slate-200 text-slate-700 text-xs rounded-xl px-3 py-2 font-semibold focus:outline-none">
+                                <option value="store_dept">Sort: Store &amp; Department</option>
+                                <option value="lowest_price">Sort: Lowest Price</option>
+                                <option value="biggest_discount">Sort: Biggest % Discount</option>
+                            </select>
+
+                            <div class="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-0.5" role="group" aria-label="View style toggle">
+                                <button type="button" id="btn-view-grid" class="px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 bg-emerald-600 text-white transition-all">
+                                    <i class="fas fa-th-large"></i> <span>Card Grid</span>
+                                </button>
+                                <button type="button" id="btn-view-list" class="px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 text-slate-600 hover:text-slate-900 transition-all">
+                                    <i class="fas fa-list"></i> <span>Department List</span>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Quick Deal Filter Chips -->
+                    <div id="browse-quick-chips" class="flex items-center gap-2 flex-wrap pt-1 border-t border-slate-100">
+                        <span class="text-[11px] font-bold uppercase text-slate-400 mr-1">Quick Filters:</span>
+                        <button type="button" data-chip="tracked" class="filter-chip"><i class="fas fa-check-circle text-indigo-500"></i> Tracked / Beats Baseline</button>
+                        <button type="button" data-chip="bogo" class="filter-chip"><i class="fas fa-tag text-orange-500"></i> BOGO</button>
+                        <button type="button" data-chip="multibuy" class="filter-chip"><i class="fas fa-layer-group text-sky-500"></i> Multi-Buy</button>
+                        <button type="button" data-chip="coupon" class="filter-chip"><i class="fas fa-ticket-alt text-indigo-500"></i> Digital Coupon</button>
+                        <button type="button" data-chip="activeNow" class="filter-chip"><i class="fas fa-calendar-check text-emerald-600"></i> Active Now</button>
+                        <button type="button" data-chip="upcoming" class="filter-chip"><i class="fas fa-clock text-amber-500"></i> Upcoming Preview</button>
+                    </div>
+                </div>
+
+                <!-- Circular Items Results Container -->
+                <div id="raw-feed-container" class="grid sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+                    <div class="col-span-full p-12 text-center text-slate-400">
+                        <i class="fas fa-spinner fa-spin mr-2"></i> Loading circular items...
+                    </div>
+                </div>
+
+                <!-- Raw Feed Pagination -->
+                <div id="raw-feed-pagination" class="flex justify-center pt-4 hidden">
+                    <button id="btn-load-more-raw" class="px-5 py-2.5 bg-white hover:bg-slate-50 text-slate-700 font-bold rounded-xl text-xs border border-slate-200 shadow-xs transition-all flex items-center gap-2 min-h-[44px]">
+                        <i class="fas fa-arrow-down"></i> Load More Circular Deals
+                    </button>
+                </div>
             </div>
         </div>
 
@@ -288,16 +374,16 @@
     </div>
 
     <!-- ============================================================== -->
-    <!-- 1-Click Track & Edit Item Modal                                -->
+    <!-- 1-Click Track & Edit Item Modal (with Live Rule Tester)        -->
     <!-- ============================================================== -->
     <div id="track-item-modal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 hidden">
-        <div class="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 max-h-[90vh] overflow-y-auto">
+        <div class="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-slate-200 max-h-[90dvh] overflow-y-auto custom-scrollbar">
             <div class="flex justify-between items-start mb-4 pb-2 border-b">
                 <div>
                     <h3 class="text-lg font-bold text-slate-800" id="modal-title">Track Grocery Item</h3>
-                    <p class="text-xs text-slate-500">Configure matching rules and baseline pricing</p>
+                    <p class="text-xs text-slate-500">Configure matching rules, pinned baseline URL, and live preview against this week's ads</p>
                 </div>
-                <button onclick="closeTrackModal()" class="text-slate-400 hover:text-slate-600 p-1">
+                <button type="button" onclick="closeTrackModal()" class="text-slate-400 hover:text-slate-600 p-2 min-w-[40px] min-h-[40px] flex items-center justify-center">
                     <i class="fas fa-times text-lg"></i>
                 </button>
             </div>
@@ -311,7 +397,7 @@
                     <input type="text" id="modal-canonical-name" required class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:ring-2 focus:ring-emerald-500/30" />
                 </div>
 
-                <div class="grid grid-cols-2 gap-3">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                         <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Category</label>
                         <select id="modal-category" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white">
@@ -335,7 +421,7 @@
                     </div>
                 </div>
 
-                <div class="grid grid-cols-2 gap-3">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                         <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Walmart / Sam's Baseline ($)</label>
                         <input type="number" step="0.01" id="modal-baseline" required class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white" />
@@ -357,13 +443,26 @@
                 </div>
 
                 <div>
-                    <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Include Keywords (Comma separated)</label>
+                    <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Must-Have Keywords (AND &mdash; all required)</label>
+                    <input type="text" id="modal-must-have-kw" placeholder="e.g. chicken, breast (every term required)" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white" />
+                    <span class="text-[11px] text-slate-400">Comma-separated core nouns/cuts. Every keyword listed here must appear in the deal.</span>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Include Variant Keywords (OR &mdash; any matches)</label>
                     <input type="text" id="modal-include-kw" placeholder="e.g. boneless, 80/20, platinum plus" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white" />
+                    <span class="text-[11px] text-slate-400">At least one keyword here must match when non-empty.</span>
                 </div>
 
                 <div>
                     <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Exclude Keywords (Negative terms)</label>
                     <input type="text" id="modal-exclude-kw" placeholder="e.g. canned, nuggets, slices, gel" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white" />
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold text-slate-700 uppercase mb-1">Pinned Walmart / Sam's Product URL (Optional)</label>
+                    <input type="url" id="modal-baseline-url" placeholder="https://www.walmart.com/ip/..." class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white" />
+                    <span class="text-[11px] text-slate-400">Pins weekly automated baseline scraping to an exact Walmart or Sam's Club product page.</span>
                 </div>
 
                 <div class="p-3 bg-amber-50 rounded-xl border border-amber-200 flex items-center justify-between">
@@ -377,13 +476,81 @@
                     </label>
                 </div>
 
+                <!-- Live Rule Preview Panel -->
+                <div id="modal-rule-preview" class="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2">
+                    <div class="flex items-center justify-between gap-2 flex-wrap">
+                        <span class="text-xs font-extrabold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
+                            <i class="fas fa-flask text-indigo-600"></i> Live Rule Preview
+                        </span>
+                        <span id="modal-preview-count" class="badge badge-tracked text-[11px]">Matches 0 items in this week's circulars</span>
+                    </div>
+                    <div id="modal-preview-list" class="space-y-1.5 max-h-48 overflow-y-auto custom-scrollbar text-xs text-slate-500">
+                        Type keywords above to test against cached circulars.
+                    </div>
+                </div>
+
                 <div class="flex justify-end gap-2 pt-3 border-t">
-                    <button type="button" onclick="closeTrackModal()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold">Cancel</button>
-                    <button type="submit" class="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs">Save & Track</button>
+                    <button type="button" onclick="closeTrackModal()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold min-h-[40px]">Cancel</button>
+                    <button type="submit" class="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs min-h-[40px]">Save &amp; Track</button>
                 </div>
             </form>
         </div>
     </div>
+
+    <!-- ============================================================== -->
+    <!-- Circular Item Detail Modal                                     -->
+    <!-- ============================================================== -->
+    <div id="circular-detail-modal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 hidden">
+        <div class="bg-white rounded-2xl max-w-xl w-full p-6 shadow-2xl border border-slate-200 max-h-[90dvh] overflow-y-auto custom-scrollbar">
+            <div class="flex justify-between items-start gap-3 mb-4 pb-3 border-b border-slate-100">
+                <div id="detail-modal-badges" class="flex flex-wrap items-center gap-1.5"></div>
+                <button type="button" onclick="closeCircularDetailModal()" class="text-slate-400 hover:text-slate-600 p-2 min-w-[40px] min-h-[40px] flex items-center justify-center flex-shrink-0">
+                    <i class="fas fa-times text-lg"></i>
+                </button>
+            </div>
+            <div id="detail-modal-body" class="space-y-4">
+                <!-- Populated via app.js -->
+            </div>
+            <div id="detail-modal-actions" class="flex flex-wrap justify-end gap-2 pt-4 mt-4 border-t border-slate-100">
+                <!-- Populated via app.js -->
+            </div>
+        </div>
+    </div>
+
+    <!-- ============================================================== -->
+    <!-- "This Week's Picks" Slide-Over Shopping Trip Drawer            -->
+    <!-- ============================================================== -->
+    <div id="picks-drawer-backdrop" class="picks-backdrop fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-40 hidden" onclick="closePicksDrawer()"></div>
+    <aside id="picks-drawer" class="picks-drawer fixed inset-y-0 right-0 w-full max-w-md h-[100dvh] bg-white shadow-2xl border-l border-slate-200 z-50 flex flex-col" aria-label="This Week's Picks Shopping Trip Drawer">
+        <div class="p-4 bg-emerald-700 text-white flex items-center justify-between gap-3">
+            <div>
+                <h3 class="text-base font-extrabold flex items-center gap-2">
+                    <i class="fas fa-basket-shopping text-amber-300"></i>
+                    <span>This Week's Picks</span>
+                </h3>
+                <p id="picks-drawer-summary" class="text-xs text-emerald-100 mt-0.5">0 items &bull; Est. $0.00</p>
+            </div>
+            <button type="button" onclick="closePicksDrawer()" class="text-emerald-100 hover:text-white p-2 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl hover:bg-emerald-800/60" title="Close drawer">
+                <i class="fas fa-times text-lg"></i>
+            </button>
+        </div>
+
+        <div class="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center gap-2 flex-wrap">
+            <button type="button" id="btn-copy-trip-list" onclick="copyTripListToClipboard()" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 min-h-[36px]">
+                <i class="fas fa-copy"></i> Copy Trip List
+            </button>
+            <button type="button" onclick="clearCheckedPicks()" class="px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-700 rounded-lg text-xs font-bold border border-slate-200 flex items-center gap-1 min-h-[36px]">
+                <i class="fas fa-check-double text-emerald-600"></i> Clear Checked
+            </button>
+            <button type="button" onclick="clearExpiredPicks()" class="px-3 py-1.5 bg-white hover:bg-rose-50 text-rose-700 rounded-lg text-xs font-bold border border-rose-200 flex items-center gap-1 min-h-[36px]">
+                <i class="fas fa-calendar-times"></i> Clear Expired
+            </button>
+        </div>
+
+        <div id="picks-drawer-body" class="flex-1 overflow-y-auto custom-scrollbar p-4 space-y-4 bg-slate-50/50">
+            <!-- Populated dynamically via app.js -->
+        </div>
+    </aside>
 
     <!-- ES Module Entrypoint -->
     <script type="module" src="js/app.js"></script>
