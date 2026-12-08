@@ -1,5 +1,41 @@
 // Client-side Two-Tier Watchlist Filtering & Brand Locking Engine
+// Matches Python matcher.py 1:1
 import { normalizeDeal, extractPackageSizeAndUnit } from './normalizer.js';
+
+const IRREGULAR_PLURALS = {
+    loaf: 'loaves',
+    loaves: 'loaf',
+    half: 'halves',
+    halves: 'half',
+    calf: 'calves',
+    calves: 'calf',
+    leaf: 'leaves',
+    leaves: 'leaf',
+    knife: 'knives',
+    knives: 'knife',
+    life: 'lives',
+    lives: 'life',
+    shelf: 'shelves',
+    shelves: 'shelf',
+    wolf: 'wolves',
+    wolves: 'wolf',
+    foot: 'feet',
+    feet: 'foot',
+    tooth: 'teeth',
+    teeth: 'tooth',
+    goose: 'geese',
+    geese: 'goose',
+    mouse: 'mice',
+    mice: 'mouse',
+    child: 'children',
+    children: 'child'
+};
+
+const NEGATION_CLAUSE_RE = /\b(?:excludes?|excluding|not\s+valid\s+on|except(?:\s+for)?)\s+[^.;,)\n]+/gi;
+
+function escapeRegex(s) {
+    return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
 export function getLocalTodayStr(dateObj = new Date()) {
     const d = dateObj instanceof Date && !isNaN(dateObj) ? dateObj : new Date();
@@ -12,17 +48,120 @@ export function getLocalTodayStr(dateObj = new Date()) {
 export function cleanText(text) {
     if (!text) return '';
     return String(text).toLowerCase()
-        .replace(/[’`]/g, "'")
-        .replace(/[“”]/g, '"')
+        .replace(/[\u2019`]/g, "'")
+        .replace(/[\u201c\u201d]/g, '"')
         .trim();
 }
 
+export function stripNegationClauses(text) {
+    if (!text) return '';
+    return String(text).replace(NEGATION_CLAUSE_RE, ' ');
+}
+
+function expandWordForms(w) {
+    const forms = new Set([w]);
+    if (w.length < 3 || !/^[a-z]+$/.test(w)) {
+        return [w];
+    }
+
+    if (IRREGULAR_PLURALS[w]) {
+        forms.add(IRREGULAR_PLURALS[w]);
+    }
+
+    // -ves <-> -f / -fe
+    if (w.endsWith('ves') && w.length > 4) {
+        forms.add(w.slice(0, -3) + 'f');
+        forms.add(w.slice(0, -3) + 'fe');
+    }
+    if (w.endsWith('f') && w.length >= 4 && !w.endsWith('ff')) {
+        forms.add(w.slice(0, -1) + 'ves');
+    }
+    if (w.endsWith('fe') && w.length >= 4) {
+        forms.add(w.slice(0, -2) + 'ves');
+    }
+
+    // -ies <-> -y
+    if (w.endsWith('ies') && w.length > 4) {
+        forms.add(w.slice(0, -3) + 'y');
+        forms.add(w.slice(0, -1));
+    }
+    if (w.endsWith('y') && w.length >= 3 && !'aeiou'.includes(w[w.length - 2])) {
+        forms.add(w.slice(0, -1) + 'ies');
+        forms.add(w + 's');
+    }
+
+    // -oes <-> -o
+    if (w.endsWith('oes') && w.length > 4) {
+        forms.add(w.slice(0, -2));
+        forms.add(w.slice(0, -1));
+    }
+    if (w.endsWith('o') && w.length >= 3) {
+        forms.add(w + 'es');
+        forms.add(w + 's');
+    }
+
+    // -ches / -shes / -xes / -zes / -sses
+    if (w.length > 4 && (w.endsWith('ches') || w.endsWith('shes') || w.endsWith('xes') || w.endsWith('zes') || w.endsWith('sses'))) {
+        forms.add(w.slice(0, -2));
+        forms.add(w.slice(0, -1));
+    }
+    if (w.endsWith('ch') || w.endsWith('sh') || w.endsWith('x') || w.endsWith('z') || w.endsWith('ss')) {
+        forms.add(w + 'es');
+    }
+
+    // Standard -s (do not strip trailing s from ss, us, is)
+    if (w.endsWith('s') && !w.endsWith('ss') && !w.endsWith('us') && !w.endsWith('is') && w.length >= 4) {
+        forms.add(w.slice(0, -1));
+    }
+    if (!w.endsWith('s')) {
+        forms.add(w + 's');
+    }
+    if (w.endsWith('us') || w.endsWith('is')) {
+        forms.add(w + 'es');
+    }
+
+    return Array.from(forms).sort();
+}
+
+function tokenToRegex(tok) {
+    if (/^[a-z]+$/.test(tok)) {
+        const forms = expandWordForms(tok);
+        if (forms.length === 1) return escapeRegex(forms[0]);
+        return `(?:${forms.map(escapeRegex).join('|')})`;
+    }
+
+    if (tok.includes('-') && tok.split('-').every(part => part && /^[a-z]+$/.test(part))) {
+        const parts = tok.split('-');
+        const rendered = parts.map((p, idx) => {
+            if (idx === parts.length - 1) {
+                const forms = expandWordForms(p);
+                return forms.length === 1 ? escapeRegex(forms[0]) : `(?:${forms.map(escapeRegex).join('|')})`;
+            }
+            return escapeRegex(p);
+        });
+        return rendered.join('(?:-|\\s+)');
+    }
+
+    if (tok.endsWith("'s") && tok.length > 2) {
+        const stem = escapeRegex(tok.slice(0, -2));
+        return `${stem}(?:'s|\\u2019s|s)`;
+    }
+
+    return escapeRegex(tok).replace(/'/g, "['\\u2019]?");
+}
+
+function compileKeywordPattern(keyword) {
+    const kw = cleanText(keyword).trim();
+    if (!kw) return null;
+    const tokens = kw.split(/\s+/);
+    const body = tokens.map(tokenToRegex).join('(?:\\s+|-)');
+    return new RegExp(`(?<![a-z0-9])(?:${body})(?![a-z0-9])`, 'i');
+}
+
 export function matchesKeyword(text, keyword) {
-    const kw = cleanText(keyword);
-    if (!kw) return false;
-    // Word boundary or punctuation match
-    const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/'/g, "['']?");
-    const pattern = new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, 'i');
+    if (!text) return false;
+    const pattern = compileKeywordPattern(keyword);
+    if (!pattern) return false;
     return pattern.test(text);
 }
 
@@ -48,8 +187,8 @@ export function formatValidWindow(validFrom, validTo) {
         const fParts = fromStr.split('-');
         const tParts = toStr.split('-');
         const windowStr = (fParts.length === 3 && tParts.length === 3)
-            ? `${fParts[1]}/${fParts[2]}–${tParts[1]}/${tParts[2]}`
-            : `${fromStr}–${toStr}`;
+            ? `${fParts[1]}/${fParts[2]}\u2013${tParts[1]}/${tParts[2]}`
+            : `${fromStr}\u2013${toStr}`;
         return { windowStr, isUpcoming: false, isExpired: false };
     } else if (toStr) {
         const tParts = toStr.split('-');
@@ -63,77 +202,188 @@ export function formatValidWindow(validFrom, validTo) {
     return { windowStr: null, isUpcoming: false, isExpired: false };
 }
 
-export function itemMatchesWatchlist(rawItem, watchlistItem) {
+function isValidComboAd(nonNegatedText, matchedPositives, excludeKeywords, matchedExcludes) {
+    if (!matchedPositives.length || !/\bor\b/i.test(nonNegatedText)) {
+        return false;
+    }
+
+    const clauses = nonNegatedText.split(/[.;!\n]+/).map(c => c.trim()).filter(Boolean);
+    for (const clause of clauses) {
+        const clauseExcludes = matchedExcludes.filter(ex => matchesKeyword(clause, ex));
+        if (clauseExcludes.length === 0) continue;
+
+        if (!/\bor\b/i.test(clause)) return false;
+
+        const orParts = clause.split(/\s+\bor\b\s+/i).map(p => p.trim()).filter(Boolean);
+        if (orParts.length < 2) return false;
+
+        const segments = [
+            ...orParts[0].split(',').map(s => s.trim()).filter(Boolean),
+            ...orParts.slice(1)
+        ];
+        const cleanSegments = segments.filter(
+            seg => !excludeKeywords.some(ex => matchesKeyword(seg, ex))
+        );
+        if (cleanSegments.length === 0) return false;
+
+        // Case A: At least one clean segment directly matches an explicit positive keyword
+        if (cleanSegments.some(seg => matchedPositives.some(pos => matchesKeyword(seg, pos)))) {
+            return true;
+        }
+
+        // Case B: Leading prefix contains positive term before final comma-segment before 'or'
+        const firstPart = orParts[0];
+        const firstCommaSegs = firstPart.split(',').map(s => s.trim()).filter(Boolean);
+        const trailingBeforeOr = firstCommaSegs.length > 0 ? firstCommaSegs[firstCommaSegs.length - 1] : firstPart;
+
+        const hasCleanAfterOr = orParts.slice(1).some(
+            p => !excludeKeywords.some(ex => matchesKeyword(p, ex))
+        );
+        const hasExcludeInEarlierCommas = firstCommaSegs.slice(0, -1).some(
+            s => excludeKeywords.some(ex => matchesKeyword(s, ex))
+        );
+
+        if (hasCleanAfterOr && !hasExcludeInEarlierCommas) {
+            const posPositions = [];
+            for (const pos of matchedPositives) {
+                const pat = compileKeywordPattern(pos);
+                if (pat) {
+                    const m = firstPart.match(pat);
+                    if (m && m.index !== undefined) posPositions.push(m.index);
+                }
+            }
+            const exPositions = [];
+            for (const ex of excludeKeywords) {
+                const pat = compileKeywordPattern(ex);
+                if (pat) {
+                    const m = firstPart.match(pat);
+                    if (m && m.index !== undefined) exPositions.push(m.index);
+                }
+            }
+
+            if (posPositions.length > 0 && exPositions.length > 0 && Math.min(...posPositions) < Math.min(...exPositions)) {
+                if (excludeKeywords.some(ex => matchesKeyword(trailingBeforeOr, ex))) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    return true;
+}
+
+export function matchWatchlistItem(rawItem, watchlistItem) {
     const name = cleanText(rawItem.name);
     const desc = cleanText(rawItem.description);
     const brand = cleanText(rawItem.brand);
-    const fullText = `${name} ${desc} ${brand}`;
+    const fullText = [name, desc, brand].filter(Boolean).join('\n');
+    const nonNegatedText = stripNegationClauses(fullText);
 
     // 1. Brand Locking (Strict Mode)
     const brandMode = (watchlistItem.brand_mode || 'any').toLowerCase();
     const requiredBrands = watchlistItem.required_brands || [];
 
     if (brandMode === 'strict') {
-        if (!requiredBrands || requiredBrands.length === 0) return false;
-        const brandMatched = requiredBrands.some(b => matchesKeyword(fullText, b));
-        if (!brandMatched) return false;
+        if (!requiredBrands || requiredBrands.length === 0) return { matched: false, isComboAd: false };
+        const brandMatched = requiredBrands.some(b => matchesKeyword(nonNegatedText, b));
+        if (!brandMatched) return { matched: false, isComboAd: false };
     }
 
-    // 2. Exclude Keywords
-    const excludeKeywords = watchlistItem.exclude_keywords || [];
-    for (const ex of excludeKeywords) {
-        if (matchesKeyword(fullText, ex)) return false;
+    // 2. Positive Keywords: must_have_keywords (AND) + include_keywords (OR)
+    const mustHaveKeywords = (watchlistItem.must_have_keywords || []).filter(k => cleanText(k).trim());
+    const includeKeywords = (watchlistItem.include_keywords || []).filter(k => cleanText(k).trim());
+    const matchedPositives = [];
+
+    if (mustHaveKeywords.length > 0) {
+        for (const mk of mustHaveKeywords) {
+            if (!matchesKeyword(nonNegatedText, mk)) {
+                return { matched: false, isComboAd: false };
+            }
+            matchedPositives.push(mk);
+        }
     }
 
-    // 3. Include Keywords
-    const includeKeywords = watchlistItem.include_keywords || [];
     if (includeKeywords.length > 0) {
-        const includeMatched = includeKeywords.some(inc => matchesKeyword(fullText, inc));
-        if (!includeMatched) return false;
-    } else {
-        // Fallback: match canonical name words
+        const incHits = includeKeywords.filter(inc => matchesKeyword(nonNegatedText, inc));
+        if (incHits.length === 0) {
+            return { matched: false, isComboAd: false };
+        }
+        matchedPositives.push(...incHits);
+    }
+
+    if (mustHaveKeywords.length === 0 && includeKeywords.length === 0) {
         const canonical = cleanText(watchlistItem.canonical_name);
-        const words = canonical.split(/\s+/).filter(w => w.length > 2 && !['and', 'the', 'for', 'with'].includes(w));
-        if (words.length > 0 && !words.every(w => matchesKeyword(fullText, w))) {
-            return false;
+        const words = canonical.split(/[\s()/]+/).filter(w => w.length > 2 && !['and', 'the', 'for', 'with'].includes(w));
+        if (words.length > 0 && !words.every(w => matchesKeyword(nonNegatedText, w))) {
+            return { matched: false, isComboAd: false };
         }
     }
 
-    // 4. Container & Unit Guardrails for Target Units
+    // 3. Exclude Keywords + Combo-Ad ('X or Y') Handling
+    const excludeKeywords = (watchlistItem.exclude_keywords || []).filter(k => cleanText(k).trim());
+    const matchedExcludes = excludeKeywords.filter(ex => matchesKeyword(nonNegatedText, ex));
+    let isComboAd = false;
+
+    if (matchedExcludes.length > 0) {
+        if (isValidComboAd(nonNegatedText, matchedPositives, excludeKeywords, matchedExcludes)) {
+            isComboAd = true;
+        } else {
+            return { matched: false, isComboAd: false };
+        }
+    }
+
+    // 4. Unit-Family Compatibility Guardrails (NO min/max bulk size caps)
     const targetUnit = (watchlistItem.target_unit || '').toLowerCase();
-    if (targetUnit === 'gal') {
-        const { size: extractedSize, unit: extractedUnit } = extractPackageSizeAndUnit(fullText, targetUnit);
+    const defaultPackSize = watchlistItem.default_package_size;
+    const hasDefault = !!(defaultPackSize && defaultPackSize > 0);
 
-        // Reject dry weight measurements (lb, lbs, g)
-        if (['lb', 'g'].includes(extractedUnit)) return false;
+    if (targetUnit === 'lb' || targetUnit === 'oz' || targetUnit === 'g') {
+        const { unit: extractedUnit } = extractPackageSizeAndUnit(nonNegatedText, targetUnit);
+        const priceTextRaw = String(rawItem.price_text || '').trim();
+        const hasPerLb = /\/\s*lbs?\b|\bper\s+(?:lbs?|pounds?)\b|\b\d+(?:\.\d+)?\s*(?:\u00a2|cents?)\s*(?:\/\s*)?lbs?\b/i.test(nonNegatedText)
+            || /\blb\.?\s*$/i.test(priceTextRaw);
 
-        // Reject small ounce canisters/cartons (< 120 oz)
-        if (extractedUnit === 'oz' && extractedSize !== null && extractedSize < 120.0) return false;
+        if ((extractedUnit === 'ct' || extractedUnit === 'gal') && !hasPerLb && !hasDefault) {
+            return { matched: false, isComboAd: false };
+        }
+    } else if (targetUnit === 'gal') {
+        const { size: extractedSize, unit: extractedUnit } = extractPackageSizeAndUnit(nonNegatedText, 'gal');
 
-        // Reject sub-gallon sizes (half gallon, quart, pint)
-        if (extractedUnit === 'gal' && extractedSize !== null && extractedSize < 0.9) return false;
-
-        // Reject explicit sub-gallon or dry weight patterns in text
-        const subGallonPatterns = [
-            /\b(?:half|1\/2)\s*(?:-| )?gal(?:lon)?\b/i,
-            /\bquart\b|\bqt\b/i,
-            /\bpint\b|\bpt\b/i,
-            /\b\d+(?:\.\d+)?\s*(?:-| )?(?:lb|lbs|pounds?|g|grams?)\b/i,
-            /\b(?:[1-9]|[1-9]\d|1[0-1]\d)(?:\.\d+)?\s*(?:-| )?(?:fl\.?\s*oz|oz|ounces?)\b/i
-        ];
-        for (const pat of subGallonPatterns) {
-            if (pat.test(fullText)) return false;
+        if (extractedUnit === 'lb' || extractedUnit === 'g') return { matched: false, isComboAd: false };
+        if (extractedUnit === 'ct' && !hasDefault) return { matched: false, isComboAd: false };
+        if (/\bpints?\b|\bpt\.?\b/i.test(nonNegatedText)) return { matched: false, isComboAd: false };
+        if (/\b\d+(?:\.\d+)?\s*(?:-| )?(?:lbs?|pounds?|g|grams?)\b/i.test(nonNegatedText)) return { matched: false, isComboAd: false };
+        if (extractedUnit === 'oz' && extractedSize !== null && extractedSize < 64.0) return { matched: false, isComboAd: false };
+        if (extractedUnit === 'gal' && extractedSize !== null && extractedSize < 0.25) return { matched: false, isComboAd: false };
+    } else if (targetUnit === 'ct') {
+        const { unit: extractedUnit } = extractPackageSizeAndUnit(nonNegatedText, 'ct');
+        if (extractedUnit === 'ct') {
+            // Valid
+        } else if (hasDefault) {
+            if (['lb', 'oz', 'g', 'gal'].includes(extractedUnit) &&
+                !/\b(?:ct|count|pods?|actionpacs?|pacs?|tabs?|tablets?|capsules?|pk|packs?|rolls?|sheets?|bags?|wipes?)\b/i.test(nonNegatedText)) {
+                return { matched: false, isComboAd: false };
+            }
+        } else {
+            return { matched: false, isComboAd: false };
         }
     }
 
-    return true;
+    return { matched: true, isComboAd };
+}
+
+export function itemMatchesWatchlist(rawItem, watchlistItem) {
+    return matchWatchlistItem(rawItem, watchlistItem).matched;
 }
 
 export function evaluateRawItem(rawItem, watchlist) {
     const matchedDeals = [];
 
     for (const wItem of watchlist) {
-        if (itemMatchesWatchlist(rawItem, wItem)) {
+        const { matched, isComboAd } = matchWatchlistItem(rawItem, wItem);
+        if (matched) {
             const math = normalizeDeal(rawItem, wItem);
             const baseline = wItem.baseline_price_per_unit || null;
             const unitPrice = math.normalized_unit_price;
@@ -150,6 +400,9 @@ export function evaluateRawItem(rawItem, watchlist) {
 
             const { windowStr, isUpcoming, isExpired } = formatValidWindow(rawItem.valid_from, rawItem.valid_to);
             const notesList = [...(math.notes || [])];
+            if (isComboAd) {
+                notesList.push('Combo Ad \u2014 verify variant');
+            }
             if (isUpcoming && windowStr) {
                 notesList.push(windowStr);
             }
@@ -186,6 +439,7 @@ export function evaluateRawItem(rawItem, watchlist) {
                 is_bogo: math.is_bogo,
                 is_estimated_bogo: math.is_estimated_bogo,
                 is_digital_coupon: math.is_digital_coupon,
+                is_combo_ad: isComboAd,
                 notes: notesList,
                 notes_str: notesList.join(' | ')
             });
@@ -196,10 +450,10 @@ export function evaluateRawItem(rawItem, watchlist) {
 }
 
 export function computeWatchlistStatsFromDeals(deals, currentItem = {}) {
-    const validDeals = (deals || []).filter(d => 
-        d && 
-        d.normalized_unit_price !== null && 
-        Number.isFinite(d.normalized_unit_price) && 
+    const validDeals = (deals || []).filter(d =>
+        d &&
+        d.normalized_unit_price !== null &&
+        Number.isFinite(d.normalized_unit_price) &&
         d.normalized_unit_price > 0 &&
         !d.is_upcoming
     );
@@ -231,5 +485,67 @@ export function computeWatchlistStatsFromDeals(deals, currentItem = {}) {
         historical_low_store: histLowStore,
         historical_low_date: histLowDate,
         rolling_avg_price: rollingAvg
+    };
+}
+
+export function computeWatchlistStatsFromHistory(activeDeals, historyDocs, todayStr = getLocalTodayStr()) {
+    const seenKeys = new Set();
+    const candidates = [];
+
+    for (const d of (activeDeals || [])) {
+        if (!d || d.is_upcoming || d.is_expired) continue;
+        if (d.normalized_unit_price === null || d.normalized_unit_price === undefined) continue;
+        const priceVal = Number(d.normalized_unit_price);
+        if (!Number.isFinite(priceVal) || priceVal <= 0) continue;
+
+        const dVf = d.valid_from ? String(d.valid_from).slice(0, 10) : null;
+        if (dVf && dVf > todayStr) continue;
+
+        const dateVal = (dVf && dVf <= todayStr) ? dVf : todayStr;
+        const storeVal = d.store || 'Store';
+        const key = `${storeVal.toLowerCase()}|${dateVal}|${priceVal.toFixed(2)}`;
+        if (!seenKeys.has(key)) {
+            seenKeys.add(key);
+            candidates.push({ price: priceVal, store: storeVal, date: dateVal });
+        }
+    }
+
+    for (const h of (historyDocs || [])) {
+        if (!h) continue;
+        if (h.normalized_unit_price === null || h.normalized_unit_price === undefined) continue;
+        const priceVal = Number(h.normalized_unit_price);
+        if (!Number.isFinite(priceVal) || priceVal <= 0) continue;
+
+        const hDate = h.date ? String(h.date).slice(0, 10) : null;
+        const hVf = h.valid_from ? String(h.valid_from).slice(0, 10) : null;
+        if ((hDate && hDate > todayStr) || (hVf && hVf > todayStr)) continue;
+
+        const dateVal = hDate || hVf || todayStr;
+        const storeVal = h.store || 'Store';
+        const key = `${storeVal.toLowerCase()}|${dateVal}|${priceVal.toFixed(2)}`;
+        if (!seenKeys.has(key)) {
+            seenKeys.add(key);
+            candidates.push({ price: priceVal, store: storeVal, date: dateVal });
+        }
+    }
+
+    if (candidates.length === 0) {
+        return {
+            historical_low_price: null,
+            historical_low_store: null,
+            historical_low_date: null,
+            rolling_avg_price: null
+        };
+    }
+
+    candidates.sort((a, b) => (a.price !== b.price ? a.price - b.price : a.date.localeCompare(b.date)));
+    const best = candidates[0];
+    const sum = candidates.reduce((acc, c) => acc + c.price, 0);
+
+    return {
+        historical_low_price: parseFloat(best.price.toFixed(4)),
+        historical_low_store: best.store,
+        historical_low_date: best.date,
+        rolling_avg_price: parseFloat((sum / candidates.length).toFixed(4))
     };
 }
