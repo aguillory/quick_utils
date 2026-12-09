@@ -237,6 +237,35 @@
     font-weight: 700;
 }
 
+.badge-size {
+    background-color: #eef2ff;
+    color: #3730a3;
+    border: 1px solid #c7d2fe;
+    font-size: 0.68rem;
+    padding: 0.08rem 0.42rem;
+    font-weight: 700;
+}
+
+.btn-ext-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 30px;
+    min-height: 30px;
+    border-radius: 0.5rem;
+    border: 1px solid #e2e8f0;
+    background-color: #f8fafc;
+    color: #475569;
+    font-size: 0.7rem;
+    transition: all 0.15s ease;
+}
+
+.btn-ext-link:hover {
+    background-color: #ecfdf5;
+    border-color: #6ee7b7;
+    color: #047857;
+}
+
 /* Store Flyer Ribbon Pills */
 .store-pill {
     display: inline-flex;

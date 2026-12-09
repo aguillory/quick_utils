@@ -62,36 +62,37 @@ export function extractLimit(text) {
 
 export function extractPackageRange(text) {
     if (!text) return null;
-    const pattern = /(?:^|[^\/])\b(\d+(?:\.\d+)?)\s*(?:lbs?|pounds?|fl(?:uid)?\.?\s*oz\.?|oz\.?|ounces?|g|grams?|ct|count|pods?|pacs?|tabs?|tablets?|capsules?|gal(?:lon)?s?)?\s*(?:-|–|—|\bto\b)\s*(\d+(?:\.\d+)?)\s*(?:-| )?(lbs?|pounds?|fl(?:uid)?\.?\s*oz\.?|oz\.?|ounces?|g|grams?|ct|count|pods?|pacs?|tabs?|tablets?|capsules?|gal(?:lon)?s?)\b(?!\/)/i;
-    const m = text.match(pattern);
-    if (!m) return null;
-    const minVal = parseFloat(m[1]);
-    const maxVal = parseFloat(m[2]);
-    const rawUnit = m[3].toLowerCase();
-    if (Number.isFinite(minVal) && Number.isFinite(maxVal) && minVal > 0 && maxVal > minVal) {
-        let unit = rawUnit;
-        if (/lbs?|pounds?/i.test(rawUnit)) unit = 'lb';
-        else if (/fl(?:uid)?\.?\s*oz|oz|ounces?/i.test(rawUnit)) unit = 'oz';
-        else if (/g|grams?/i.test(rawUnit)) unit = 'g';
-        else if (/ct|count|pods?|pacs?|tabs?|tablets?|capsules?/i.test(rawUnit)) unit = 'ct';
-        else if (/gal(?:lon)?s?/i.test(rawUnit)) unit = 'gal';
+    const pattern = /(?<![#a-z0-9./])(\d+(?:\.\d+)?)\s*(?:(?:lbs?|pounds?|fl(?:uid)?\.?\s*oz\.?|oz\.?|ounces?|g|grams?|ct|count|pods?|pacs?|tabs?|tablets?|capsules?|gal(?:lon)?s?)\b|#(?!\d))?\s*(?:-|–|—|\bto\b)\s*(\d+(?:\.\d+)?)\s*(?:-| )?((?:lbs?|pounds?|fl(?:uid)?\.?\s*oz\.?|oz\.?|ounces?|g|grams?|ct|count|pods?|pacs?|tabs?|tablets?|capsules?|gal(?:lon)?s?)\b|#(?!\d))(?!\s*\/)/ig;
+    for (const m of text.matchAll(pattern)) {
+        const minVal = parseFloat(m[1]);
+        const maxVal = parseFloat(m[2]);
+        const rawUnit = m[3].toLowerCase();
+        if (Number.isFinite(minVal) && Number.isFinite(maxVal) && minVal > 0 && maxVal > minVal) {
+            let unit = rawUnit;
+            if (rawUnit.includes('#') || /lbs?|pounds?/i.test(rawUnit)) unit = 'lb';
+            else if (/fl(?:uid)?\.?\s*oz|oz|ounces?/i.test(rawUnit)) unit = 'oz';
+            else if (/g|grams?/i.test(rawUnit)) unit = 'g';
+            else if (/ct|count|pods?|pacs?|tabs?|tablets?|capsules?/i.test(rawUnit)) unit = 'ct';
+            else if (/gal(?:lon)?s?/i.test(rawUnit)) unit = 'gal';
 
-        const midpoint = (minVal + maxVal) / 2.0;
-        const fmt = (n) => Number(n.toFixed(2)).toString();
-        const note = `${fmt(minVal)}-${fmt(maxVal)} ${unit} range (avg ${fmt(midpoint)} ${unit})`;
-        return {
-            minVal,
-            maxVal,
-            midpoint,
-            unit,
-            note
-        };
+            const midpoint = (minVal + maxVal) / 2.0;
+            const fmt = (n) => Number(n.toFixed(2)).toString();
+            const note = `${fmt(minVal)}-${fmt(maxVal)} ${unit} range (avg ${fmt(midpoint)} ${unit})`;
+            return {
+                minVal,
+                maxVal,
+                midpoint,
+                unit,
+                note
+            };
+        }
     }
     return null;
 }
 
 function mapWeightVolumeUnit(rawUnit) {
     const u = rawUnit.toLowerCase();
+    if (u.includes('#')) return { unit: 'lb', mult: 1.0 };
     if (/gal(?:lon)?s?/.test(u)) return { unit: 'gal', mult: 1.0 };
     if (/q(?:uar)?ts?/.test(u)) return { unit: 'gal', mult: 0.25 };
     if (/lbs?|pounds?/.test(u)) return { unit: 'lb', mult: 1.0 };
@@ -137,7 +138,7 @@ export function extractPackageSizeAndUnit(text, targetUnit = null) {
         }
     }
 
-    const mMpWv = t.match(/\b(\d+)\s*(?:(?:-|\s)?(?:pk\.?|packs?|ct\.?|count)(?:\s*(?:of|\/|,|-|\()\s*|\s+)|\s*[x\u00d7]\s*)(\d+(?:\.\d+)?)\s*(?:-|\s)?(gal(?:lon)?s?|q(?:uar)?ts?|lbs?|pounds?|g|grams?|fl(?:uid)?\.?\s*oz\.?|oz\.?|ounces?)\b/i);
+    const mMpWv = t.match(/\b(\d+)\s*(?:(?:-|\s)?(?:pk\.?|packs?|ct\.?|count)(?:\s*(?:of|\/|,|-|\()\s*|\s+)|\s*[x\u00d7]\s*)(\d+(?:\.\d+)?)\s*(?:-|\s)?((?:gal(?:lon)?s?|q(?:uar)?ts?|lbs?|pounds?|g|grams?|fl(?:uid)?\.?\s*oz\.?|oz\.?|ounces?)\b|#(?!\d))/i);
     if (mMpWv) {
         const packCount = parseInt(mMpWv[1], 10);
         const unitSize = parseFloat(mMpWv[2]);
@@ -163,8 +164,8 @@ export function extractPackageSizeAndUnit(text, targetUnit = null) {
     const mQt = t.match(/(\d+(?:\.\d+)?)\s*(?:-| )?q(?:uar)?ts?\b/i);
     if (mQt) return { size: parseFloat(mQt[1]) * 0.25, unit: 'gal' };
 
-    // 5. Weight in Lb / Lbs
-    const mLb = t.match(/(\d+(?:\.\d+)?)\s*(?:-| )?(?:lbs?|pounds?)\b/i);
+    // 5. Weight in Lb / Lbs / # (avoiding leading #1/#2 grades)
+    const mLb = t.match(/(?<![#a-z0-9.])(\d+(?:\.\d+)?)\s*(?:(?:-| )?(?:lbs?|pounds?)\b|#(?!\d))/i);
     if (mLb) return { size: parseFloat(mLb[1]), unit: 'lb' };
 
     // 6. Weight in Grams
@@ -213,20 +214,38 @@ export function extractBogoInfo(text) {
     return { isBogo: true, regPrice: null, is1Cent };
 }
 
-export function isExplicitPerLbRate(rawItem, allText, extractedSize, extractedUnit) {
-    const hasExplicitRate = /\/\s*lbs?\b|\/\s*pounds?\b|\bper\s+(?:lbs?|pounds?)\b|\b\d+(?:\.\d+)?\s*(?:\u00a2|cents?)\s*(?:\/\s*)?lbs?\b/i.test(allText);
-    if (hasExplicitRate) return true;
+export function isExplicitPerLbRate(rawItem, allText, extractedSize = null, extractedUnit = null) {
+    if (rawItem) {
+        const aiMode = String(rawItem.ai_pricing_mode || '').trim().toLowerCase();
+        if (aiMode === 'per_lb') return true;
+        if (aiMode === 'per_package') return false;
+    }
+
+    const postPriceRaw = String(rawItem?.post_price_text || '').trim();
+    if (postPriceRaw && /^\/?\s*(?:per\s+)?(?:(?:lbs?|pounds?)\.?(?:\b|\s|$)|#(?:\s|$))/i.test(postPriceRaw)) {
+        return true;
+    }
 
     const priceTextRaw = String(rawItem?.price_text || '').trim();
-    const postPriceRaw = String(rawItem?.post_price_text || '').trim();
-    const priceTextEndsLb = /\blb\.?\s*$/i.test(priceTextRaw) || /^\/?\s*lb\.?$/i.test(postPriceRaw);
-    if (!priceTextEndsLb) return false;
+    const priceCandidates = [priceTextRaw];
+    if (typeof rawItem?.price === 'string' && rawItem.price.trim()) {
+        priceCandidates.push(rawItem.price.trim());
+    }
 
-    const hasMultiLbPkg = (
-        (extractedUnit === 'lb' && extractedSize !== null && extractedSize > 1.0)
-        || ((extractedUnit === 'oz' || extractedUnit === 'g') && extractedSize !== null && extractedSize > 0)
-    );
-    return !hasMultiLbPkg;
+    for (const pt of priceCandidates) {
+        if (!pt) continue;
+        if (/^\/?\s*(?:per\s+)?(?:(?:lbs?|pounds?)\.?(?:\b|\s|$)|#(?:\s|$))/i.test(pt)) {
+            return true;
+        }
+        if (!/\d/.test(pt) && /\b(?:lbs?|pounds?)\b/i.test(pt)) {
+            return true;
+        }
+        if (/(?:\$\s*\d+(?:\.\d+)?|\b\d+\.\d{2}|\b\d{1,3}\s*(?:\u00a2|cents?))\s*(?:\/\s*)?(?:(?:lbs?|pounds?)\.?(?:\b|\s|$)|#(?!\d))/i.test(pt)) {
+            return true;
+        }
+    }
+
+    return /\/\s*(?:(?:lbs?|pounds?)\.?(?:\b|\s|$)|#(?!\d))|\bper\s+(?:lbs?|pounds?)\b|\b\d+(?:\.\d+)?\s*(?:\u00a2|cents?)\s*(?:\/\s*)?(?:(?:lbs?|pounds?)\.?(?:\b|\s|$)|#(?!\d))/i.test(allText || '');
 }
 
 export function normalizeDeal(rawItem, watchlistItem = null) {
@@ -243,9 +262,10 @@ export function normalizeDeal(rawItem, watchlistItem = null) {
         rawItem.pre_price_text || '',
         rawItem.post_price_text || ''
     ].join(' ').trim();
+    const limitText = [allText, rawItem.disclaimer_text || ''].filter(Boolean).join(' ').trim();
 
     // Limits
-    const limit = extractLimit(allText);
+    const limit = extractLimit(limitText);
     if (limit) notes.push(`Limit ${limit}`);
 
     // Digital Coupon
@@ -261,14 +281,25 @@ export function normalizeDeal(rawItem, watchlistItem = null) {
         if (mP) basePrice = parseFloat(mP[1]);
     }
 
-    // Multi-buy
-    const multibuy = extractMultiBuy(allText);
+    // Multi-buy (including Flipp split pre_price_text='2/' + current_price='7.0')
+    let multibuy = extractMultiBuy(allText);
+    if (multibuy === null && basePrice !== null && Number.isFinite(basePrice) && basePrice > 0) {
+        const preRaw = String(rawItem.pre_price_text || '').trim();
+        const mPre = preRaw.match(/^(\d{1,2})\s*\/$/);
+        if (mPre) {
+            const mbQ = parseInt(mPre[1], 10);
+            if (Number.isFinite(mbQ) && mbQ > 1 && mbQ <= 20) {
+                multibuy = { qty: mbQ, total: basePrice };
+            }
+        }
+    }
     if (multibuy) {
         const unitFromMb = multibuy.total / multibuy.qty;
-        if (basePrice === null || unitFromMb <= basePrice + 0.005) {
-            basePrice = basePrice !== null ? Math.min(basePrice, unitFromMb) : unitFromMb;
+        const matchesPreMb = basePrice !== null && Math.abs(multibuy.total - basePrice) < 0.01;
+        if (basePrice === null || unitFromMb <= basePrice + 0.005 || matchesPreMb) {
+            basePrice = matchesPreMb ? unitFromMb : (basePrice !== null ? Math.min(basePrice, unitFromMb) : unitFromMb);
             const mustBuy = /must\s+buy/i.test(allText) ? ` (Must buy ${multibuy.qty})` : '';
-            notes.push(`${multibuy.qty}/$${multibuy.total}${mustBuy}`);
+            notes.push(`${multibuy.qty}/$${Number(multibuy.total.toFixed(2))}${mustBuy}`);
         }
     }
 
@@ -301,73 +332,102 @@ export function normalizeDeal(rawItem, watchlistItem = null) {
     // Extracted size & unit
     const fullDesc = `${rawItem.description || ''} ${rawItem.name || ''}`;
     const rangeInfo = extractPackageRange(fullDesc);
-    const { size: extractedSize, unit: extractedUnit } = extractPackageSizeAndUnit(fullDesc, targetUnit);
-    const isRange = !!rangeInfo;
-    const rangeNote = rangeInfo ? rangeInfo.note : null;
+    let { size: extractedSize, unit: extractedUnit } = extractPackageSizeAndUnit(fullDesc, targetUnit);
+    const hasAiSize = rawItem.ai_extracted_size !== null && rawItem.ai_extracted_size !== undefined && rawItem.ai_extracted_unit;
+    if (hasAiSize) {
+        const aiSizeNum = Number(rawItem.ai_extracted_size);
+        if (Number.isFinite(aiSizeNum) && aiSizeNum > 0) {
+            extractedSize = aiSizeNum;
+            extractedUnit = String(rawItem.ai_extracted_unit).toLowerCase();
+        }
+    }
+    const isRange = !!rangeInfo && !hasAiSize;
+    const rangeNote = isRange ? rangeInfo.note : null;
 
     const isPerLbAd = isExplicitPerLbRate(rawItem, allText, extractedSize, extractedUnit);
+    const hasMultiLbReq = !!(isPerLbAd && extractedUnit === 'lb' && extractedSize !== null && extractedSize > 1.0);
+
+    let registerPackPrice = null;
+    if (basePrice !== null && Number.isFinite(basePrice) && basePrice > 0) {
+        registerPackPrice = hasMultiLbReq
+            ? parseFloat((basePrice * extractedSize).toFixed(2))
+            : parseFloat(basePrice.toFixed(2));
+    }
 
     let normalizedUnitPrice = null;
     const finalUnit = targetUnit || extractedUnit || 'ea';
+    const fmtSize = (val) => Number(Number(val).toFixed(4)).toString();
 
     if (basePrice !== null && Number.isFinite(basePrice) && basePrice > 0) {
         if (targetUnit === 'lb') {
-            if (isPerLbAd && (extractedUnit !== 'lb' || !extractedSize || extractedSize === 1.0)) {
+            if (isPerLbAd && !hasMultiLbReq) {
                 normalizedUnitPrice = basePrice;
+            } else if (hasMultiLbReq) {
+                normalizedUnitPrice = basePrice;
+                if (isRange && rangeNote) {
+                    notes.push(`${rangeNote} (~$${registerPackPrice.toFixed(2)}/pack)`);
+                } else {
+                    notes.push(`Sold in ${fmtSize(extractedSize)} lb pack (~$${registerPackPrice.toFixed(2)}/pack)`);
+                }
             } else if (extractedUnit === 'lb' && extractedSize && extractedSize > 0) {
-                normalizedUnitPrice = isPerLbAd ? basePrice : basePrice / extractedSize;
+                normalizedUnitPrice = basePrice / extractedSize;
                 if (isRange && rangeNote) {
                     notes.push(rangeNote);
                 } else {
-                    notes.push(`${extractedSize} lb pack`);
+                    notes.push(`${fmtSize(extractedSize)} lb pack`);
                 }
             } else if (extractedUnit === 'oz' && extractedSize && extractedSize > 0) {
                 normalizedUnitPrice = (basePrice / extractedSize) * OZ_PER_LB;
                 if (isRange && rangeNote) {
                     notes.push(rangeNote);
                 } else {
-                    notes.push(`${extractedSize} oz pack`);
+                    notes.push(`${fmtSize(extractedSize)} oz pack`);
                 }
             } else if (extractedUnit === 'g' && extractedSize && extractedSize > 0) {
                 normalizedUnitPrice = (basePrice / extractedSize) * GRAMS_PER_LB;
                 if (isRange && rangeNote) {
                     notes.push(rangeNote);
                 } else {
-                    notes.push(`${extractedSize} g pack`);
+                    notes.push(`${fmtSize(extractedSize)} g pack`);
                 }
             } else if (defaultPackSize && defaultPackSize > 0) {
                 normalizedUnitPrice = basePrice / defaultPackSize;
-                notes.push(`Assumed default pack size (${defaultPackSize} lb)`);
+                notes.push(`Assumed default pack size (${fmtSize(defaultPackSize)} lb)`);
             } else if (extractedUnit === 'ct' || extractedUnit === 'gal') {
                 normalizedUnitPrice = null;
             } else {
                 normalizedUnitPrice = basePrice;
             }
         } else if (targetUnit === 'oz') {
-            if (extractedUnit === 'oz' && extractedSize && extractedSize > 0) {
+            if (isPerLbAd) {
+                normalizedUnitPrice = basePrice / OZ_PER_LB;
+                if (hasMultiLbReq) {
+                    notes.push(`Sold in ${fmtSize(extractedSize)} lb pack (~$${registerPackPrice.toFixed(2)}/pack)`);
+                }
+            } else if (extractedUnit === 'oz' && extractedSize && extractedSize > 0) {
                 normalizedUnitPrice = basePrice / extractedSize;
                 if (isRange && rangeNote) {
                     notes.push(rangeNote);
                 } else {
-                    notes.push(`${extractedSize} oz`);
+                    notes.push(`${fmtSize(extractedSize)} oz`);
                 }
             } else if (extractedUnit === 'lb' && extractedSize && extractedSize > 0) {
                 normalizedUnitPrice = basePrice / (extractedSize * OZ_PER_LB);
                 if (isRange && rangeNote) {
                     notes.push(rangeNote);
                 } else {
-                    notes.push(`${extractedSize} lb (${extractedSize * 16} oz)`);
+                    notes.push(`${fmtSize(extractedSize)} lb (${fmtSize(extractedSize * 16)} oz)`);
                 }
             } else if (extractedUnit === 'g' && extractedSize && extractedSize > 0) {
                 normalizedUnitPrice = (basePrice / extractedSize) * GRAMS_PER_OZ;
                 if (isRange && rangeNote) {
                     notes.push(rangeNote);
                 } else {
-                    notes.push(`${extractedSize} g`);
+                    notes.push(`${fmtSize(extractedSize)} g`);
                 }
             } else if (defaultPackSize && defaultPackSize > 0) {
                 normalizedUnitPrice = basePrice / defaultPackSize;
-                notes.push(`Assumed default pack size (${defaultPackSize} oz)`);
+                notes.push(`Assumed default pack size (${fmtSize(defaultPackSize)} oz)`);
             } else if (extractedUnit === 'ct' || extractedUnit === 'gal') {
                 normalizedUnitPrice = null;
             } else {
@@ -379,11 +439,11 @@ export function normalizeDeal(rawItem, watchlistItem = null) {
                 if (isRange && rangeNote) {
                     notes.push(rangeNote);
                 } else {
-                    notes.push(`${extractedSize} count`);
+                    notes.push(`${Math.trunc(extractedSize)} count`);
                 }
             } else if (defaultPackSize && defaultPackSize > 0) {
                 normalizedUnitPrice = basePrice / defaultPackSize;
-                notes.push(`Assumed default pack size (${defaultPackSize} ct)`);
+                notes.push(`Assumed default pack size (${Math.trunc(defaultPackSize)} ct)`);
             } else {
                 normalizedUnitPrice = null;
             }
@@ -393,10 +453,10 @@ export function normalizeDeal(rawItem, watchlistItem = null) {
                 normalizedUnitPrice = null;
             } else if (extractedUnit === 'gal' && extractedSize && extractedSize >= 0.25) {
                 normalizedUnitPrice = basePrice / extractedSize;
-                if (extractedSize !== 1.0) notes.push(`${extractedSize} gal`);
+                if (extractedSize !== 1.0) notes.push(`${fmtSize(extractedSize)} gal`);
             } else if (extractedUnit === 'oz' && extractedSize && extractedSize >= 64.0) {
                 normalizedUnitPrice = (basePrice / extractedSize) * FL_OZ_PER_GAL;
-                notes.push(`${extractedSize} fl oz`);
+                notes.push(`${fmtSize(extractedSize)} fl oz`);
             } else if (extractedUnit === 'oz' || extractedUnit === 'gal') {
                 normalizedUnitPrice = null;
             } else if (defaultPackSize && defaultPackSize > 0 && !extractedUnit) {
@@ -405,11 +465,16 @@ export function normalizeDeal(rawItem, watchlistItem = null) {
                 normalizedUnitPrice = basePrice;
             }
         } else {
-            normalizedUnitPrice = basePrice;
-            if (isRange && rangeNote) {
-                notes.push(rangeNote);
-            } else if (extractedSize && extractedUnit) {
-                notes.push(`${extractedSize} ${extractedUnit}`);
+            if (hasMultiLbReq) {
+                normalizedUnitPrice = registerPackPrice;
+                notes.push(`Sold in ${fmtSize(extractedSize)} lb pack (~$${registerPackPrice.toFixed(2)}/pack)`);
+            } else {
+                normalizedUnitPrice = basePrice;
+                if (isRange && rangeNote) {
+                    notes.push(rangeNote);
+                } else if (extractedSize && extractedUnit) {
+                    notes.push(`${fmtSize(extractedSize)} ${extractedUnit}`);
+                }
             }
         }
     }
@@ -421,7 +486,9 @@ export function normalizeDeal(rawItem, watchlistItem = null) {
     return {
         normalized_unit_price: normalizedUnitPrice,
         target_unit: finalUnit,
-        effective_price: basePrice !== null && Number.isFinite(basePrice) ? parseFloat(basePrice.toFixed(2)) : null,
+        effective_price: registerPackPrice,
+        register_pack_price: registerPackPrice,
+        is_per_lb_ad: isPerLbAd,
         extracted_size: extractedSize,
         extracted_unit: extractedUnit,
         is_bogo: bogo.isBogo,

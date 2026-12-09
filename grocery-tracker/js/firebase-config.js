@@ -37,7 +37,8 @@ export const GROCERY_COLLECTIONS = {
     "price_history": "grocery_price_history",
     "raw_feed": "grocery_weekly_raw_feed",
     "sync_state": "grocery_sync_state",
-    "weekly_picks": "grocery_weekly_picks"
+    "weekly_picks": "grocery_weekly_picks",
+    "ai_cache": "grocery_ai_cache"
 };
 
 export const GROCERY_DEFAULTS = {

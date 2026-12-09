@@ -1,6 +1,6 @@
 // Client-side Two-Tier Watchlist Filtering & Brand Locking Engine
 // Matches Python matcher.py 1:1
-import { normalizeDeal, extractPackageSizeAndUnit } from './normalizer.js';
+import { normalizeDeal, extractPackageSizeAndUnit, isExplicitPerLbRate } from './normalizer.js';
 
 const IRREGULAR_PLURALS = {
     loaf: 'loaves',
@@ -51,6 +51,60 @@ export function cleanText(text) {
         .replace(/[\u2019`]/g, "'")
         .replace(/[\u201c\u201d]/g, '"')
         .trim();
+}
+
+export function getCanonicalStoreName(merchant) {
+    const m = String(merchant || '').trim();
+    const low = m.toLowerCase();
+    if (!low) return 'Other Store';
+    if (low.includes('super 1')) return 'Super 1 Foods';
+    if (low.includes('brookshire')) return "Brookshire's";
+    if (low.includes("mac's") || low.includes('macs fresh')) return "Mac's Fresh Market";
+    if (low.includes('spring market')) return 'Spring Market';
+    if (low.includes('big star') || low.includes('harvest foods')) return 'Big Star / Harvest Foods';
+    if (low.includes('walmart')) return 'Walmart';
+    if (low.includes("sam's") || low.includes('sams club')) return "Sam's Club";
+    if (low.includes('dollar general')) return 'Dollar General';
+    if (low.includes('target')) return 'Target';
+    return m;
+}
+
+export function buildAiCacheKey(rawItem) {
+    const cStore = getCanonicalStoreName(rawItem?.merchant || rawItem?.store).toLowerCase();
+    const normName = cleanText(rawItem?.name)
+        .replace(/[^a-z0-9/%#']+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    const descClean = cleanText(rawItem?.description)
+        .replace(/\$\s*\d+(?:\.\d+)?/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 80);
+
+    const unitRaw = cleanText(`${rawItem?.post_price_text || ''} ${rawItem?.price_text || ''}`);
+    const unitTokens = [];
+    for (const m of unitRaw.matchAll(/\b(?:lbs?|pounds?|per|ea)\b|#/g)) {
+        if (!unitTokens.includes(m[0])) unitTokens.push(m[0]);
+    }
+    const unitCue = unitTokens.join(' ');
+    const packCue = [descClean, unitCue].filter(Boolean).join(' ').trim();
+    return `${cStore}|${normName}|${packCue}`;
+}
+
+export function aiCacheDocId(fingerprint) {
+    const fp = String(fingerprint || '');
+    const slug = fp.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 32) || 'item';
+    let h1 = 0x811c9dc5;
+    let h2 = 0x050c5d1f;
+    const bytes = new TextEncoder().encode(fp);
+    for (const b of bytes) {
+        h1 = Math.imul(h1 ^ b, 0x01000193) >>> 0;
+        h2 = Math.imul(h2 ^ ((b + 31) & 0xff), 0x01000193) >>> 0;
+    }
+    const hex1 = h1.toString(16).padStart(8, '0');
+    const hex2 = h2.toString(16).padStart(8, '0');
+    return `${slug}_${hex1}${hex2}`;
 }
 
 export function stripNegationClauses(text) {
@@ -340,10 +394,8 @@ export function matchWatchlistItem(rawItem, watchlistItem) {
     const hasDefault = !!(defaultPackSize && defaultPackSize > 0);
 
     if (targetUnit === 'lb' || targetUnit === 'oz' || targetUnit === 'g') {
-        const { unit: extractedUnit } = extractPackageSizeAndUnit(nonNegatedText, targetUnit);
-        const priceTextRaw = String(rawItem.price_text || '').trim();
-        const hasPerLb = /\/\s*lbs?\b|\bper\s+(?:lbs?|pounds?)\b|\b\d+(?:\.\d+)?\s*(?:\u00a2|cents?)\s*(?:\/\s*)?lbs?\b/i.test(nonNegatedText)
-            || /\blb\.?\s*$/i.test(priceTextRaw);
+        const { size: extractedSize, unit: extractedUnit } = extractPackageSizeAndUnit(nonNegatedText, targetUnit);
+        const hasPerLb = isExplicitPerLbRate(rawItem, nonNegatedText, extractedSize, extractedUnit);
 
         if ((extractedUnit === 'ct' || extractedUnit === 'gal') && !hasPerLb && !hasDefault) {
             return { matched: false, isComboAd: false };
@@ -354,7 +406,7 @@ export function matchWatchlistItem(rawItem, watchlistItem) {
         if (extractedUnit === 'lb' || extractedUnit === 'g') return { matched: false, isComboAd: false };
         if (extractedUnit === 'ct' && !hasDefault) return { matched: false, isComboAd: false };
         if (/\bpints?\b|\bpt\.?\b/i.test(nonNegatedText)) return { matched: false, isComboAd: false };
-        if (/\b\d+(?:\.\d+)?\s*(?:-| )?(?:lbs?|pounds?|g|grams?)\b/i.test(nonNegatedText)) return { matched: false, isComboAd: false };
+        if (/(?<![#a-z0-9.])\d+(?:\.\d+)?\s*(?:(?:-| )?(?:lbs?|pounds?|g|grams?)\b|#(?!\d))/i.test(nonNegatedText)) return { matched: false, isComboAd: false };
         if (extractedUnit === 'oz' && extractedSize !== null && extractedSize < 64.0) return { matched: false, isComboAd: false };
         if (extractedUnit === 'gal' && extractedSize !== null && extractedSize < 0.25) return { matched: false, isComboAd: false };
     } else if (targetUnit === 'ct') {
@@ -380,8 +432,10 @@ export function itemMatchesWatchlist(rawItem, watchlistItem) {
 
 export function evaluateRawItem(rawItem, watchlist) {
     const matchedDeals = [];
+    const excludedIds = new Set((rawItem.excluded_watchlist_ids || []).map(x => String(x)));
 
     for (const wItem of watchlist) {
+        if (excludedIds.has(String(wItem.id || ''))) continue;
         const { matched, isComboAd } = matchWatchlistItem(rawItem, wItem);
         if (matched) {
             const math = normalizeDeal(rawItem, wItem);
@@ -417,12 +471,21 @@ export function evaluateRawItem(rawItem, watchlist) {
                 store: rawItem.merchant || rawItem.store || 'Store',
                 store_id: rawItem.merchant_id || rawItem.store_id || '',
                 flyer_id: rawItem.flyer_id || '',
-                item_id: rawItem.id || rawItem.raw_id,
+                item_id: rawItem.raw_id || rawItem.id,
                 raw_name: rawItem.name,
                 raw_description: rawItem.description,
                 raw_price: rawItem.current_price !== undefined ? rawItem.current_price : rawItem.price,
+                price_text: rawItem.price_text || null,
+                pre_price_text: rawItem.pre_price_text || null,
+                post_price_text: rawItem.post_price_text || null,
+                disclaimer_text: rawItem.disclaimer_text || null,
                 sale_story: rawItem.sale_story,
                 image_url: rawItem.image_url,
+                store_ad_url: rawItem.store_ad_url || null,
+                flipp_url: rawItem.flipp_url || null,
+                ad_url: rawItem.ad_url || rawItem.store_ad_url || rawItem.flipp_url || null,
+                flyer_page_index: rawItem.flyer_page_index ?? null,
+                flyer_page_url: rawItem.flyer_page_url || null,
                 valid_from: rawItem.valid_from,
                 valid_to: rawItem.valid_to,
                 date_window_str: windowStr,
@@ -431,6 +494,10 @@ export function evaluateRawItem(rawItem, watchlist) {
                 target_unit: math.target_unit,
                 normalized_unit_price: unitPrice,
                 effective_price: math.effective_price,
+                register_pack_price: math.register_pack_price,
+                is_per_lb_ad: math.is_per_lb_ad,
+                extracted_size: math.extracted_size,
+                extracted_unit: math.extracted_unit,
                 baseline_price_per_unit: baseline,
                 baseline_source: wItem.baseline_source || 'Walmart',
                 beats_baseline: beatsBaseline,

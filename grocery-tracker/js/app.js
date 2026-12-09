@@ -28,7 +28,10 @@ import {
     evaluateRawItem,
     formatValidWindow,
     getLocalTodayStr,
-    computeWatchlistStatsFromHistory
+    computeWatchlistStatsFromHistory,
+    getCanonicalStoreName,
+    buildAiCacheKey,
+    aiCacheDocId
 } from './matcher.js';
 
 const BROWSE_VIEW_STORAGE_KEY = 'grocery_browse_view_mode';
@@ -38,6 +41,7 @@ const PRIMARY_STORE_ORDER = [
     "Brookshire's",
     "Mac's Fresh Market",
     'Spring Market',
+    'Big Star / Harvest Foods',
     'Walmart',
     "Sam's Club"
 ];
@@ -55,13 +59,13 @@ const DEPARTMENTS_ORDER = [
     'Other Grocery'
 ];
 
-// Client-side fallback department regexes (mirroring Python scan_worker.py)
+// Client-side fallback department regexes (mirroring Python scan_worker.py 1:1)
 const DEPT_HOUSEHOLD_PET_RE = /\b(?:dog\s+food|cat\s+food|pet\s+food|cat\s+litter|litter|kibble|puppy|kitten|dog\s+treats?|cat\s+treats?|paper\s+towels?|toilet\s+paper|bath\s+tissue|facial\s+tissue|napkins?|paper\s+plates?|solo\s+cups?|trash\s+bags?|garbage\s+bags?|storage\s+bags?|ziploc|foil|plastic\s+wrap|parchment|laundry|detergent|fabric\s+softener|dryer\s+sheets?|bleach|dish\s+soap|dishwasher|actionpacs?|cascade|dawn|tide|gain|persil|all\s+free|bounty|charmin|angel\s+soft|scott|kleenex|clorox|lysol|shampoo|conditioner|body\s+wash|deodorant|toothpaste|toothbrush|mouthwash|soap|lotion|razor|diapers?|baby\s+wipes?|pull-ups|tampons?|pads|ibuprofen|acetaminophen|allergy|vitamins?|sunscreen|hand\s+sanitizer|disinfectant|cleaner|wipes)\b/i;
-const DEPT_FROZEN_RE = /\b(?:frozen|ice\s+cream|gelato|sorbet|sherbet|popsicle|fudge\s+bars?|novelties|digiorno|red\s+baron|tombstone|totino|stouffer|marie\s+callender|lean\s+cuisine|healthy\s+choice|banquet|hungry-man|eggo|waffles?|pancakes?|hash\s+browns?|tater\s+tots|french\s+fries|frozen\s+pizza|frozen\s+dinners?|frozen\s+meals?|cool\s+whip|blue\s+bell|breyers|ben\s*&\s*jerry|haagen-dazs|talenti)\b/i;
+const DEPT_FROZEN_RE = /\b(?:frozen|ice\s+cream|gelato|sorbet|sherbet|popsicle|fudge\s+bars?|novelties|digiorno|red\s+baron|tombstone|totino|stouffer|marie\s+callender|lean\s+cuisine|healthy\s+choice|banquet|hungry-man|eggo|waffles?|pancakes?|hash\s*browns?|tater\s+tots?|crispy\s+crowns?|potato\s+puffs?|potato\s+wedges|seasoned\s+fries|waffle\s+fries|curly\s+fries|steak\s+fries|crinkle\s+(?:cut\s+)?fries|french\s+fries|stuffed\s+potatoes?|twice\s+baked|pot\s+pies?|hot\s+pockets?|pizza\s+rolls?|bagel\s+bites?|corn\s+dogs?|fish\s+sticks?|chicken\s+nuggets?|chicken\s+tenders?|chicken\s+strips?|breaded\s+shrimp|breakfast\s+sandwich(?:es)?|texas\s+toast|garlic\s+bread|garlic\s+knots?|garlic\s+toast|steamfresh|ore-ida|pictsweet|birds\s+eye|new\s+york\s+bakery|cole'?s|sister\s+schubert'?s?|innovasian|tai\s+pei|frozen\s+pizza|frozen\s+dinners?|frozen\s+meals?|cool\s+whip|blue\s+bell|breyers|ben\s*&\s*jerry|haagen-dazs|talenti|crav'?n(?:\s+flavor)?\s+.*?\b(?:potatoes?|fries|crowns?|wedges|tots?|pizza|nuggets?|strips?|tenders?|waffles?|pancakes?|garlic|toast|bread|meals?|dinners?|skillets?|bites?|breakfast\s+sandwich(?:es)?))\b/i;
 const DEPT_MEAT_SEAFOOD_RE = /\b(?:beef|steak|ribeye|sirloin|brisket|chuck\s+roast|ground\s+beef|ground\s+chuck|ground\s+round|chicken|fryer|wings|thighs|drumsticks|breasts?|tenderloins?|rotisserie|pork|boston\s+butt|pork\s+butt|pork\s+loin|pork\s+chops?|ribs|spare\s+ribs|baby\s+back|bacon|sausage|boudin|andouille|tasso|ham|turkey|lamb|veal|hot\s+dogs?|franks|bologna|deli\s+meat|lunchmeat|pepperoni|salami|salmon|tilapia|catfish|cod|flounder|trout|tuna\s+steak|crab|shrimp|crawfish|lobster|oysters?|scallops?|seafood|fish\s+fillets?)\b/i;
 const DEPT_MEAT_EXCLUSION_RE = /\b(?:soup|broth|stock|ramen|noodles?|bouillon|flavor(?:ed)?)\b/i;
 const DEPT_PRODUCE_RE = /\b(?:apples?|bananas?|oranges?|mandarins?|clementines?|tangerines?|grapefruit|lemons?|limes?|strawberries|blueberries|blackberries|raspberries|grapes?|watermelon|cantaloupe|honeydew|melon|pineapple|mangoes?|mango|peaches?|pears?|plums?|avocados?|tomatoes?|roma\s+tomatoes?|potatoes?|russet|sweet\s+potatoes?|yams?|onions?|garlic|lettuce|romaine|spinach|kale|salad\s+blend|broccoli|cauliflower|carrots?|celery|cucumbers?|bell\s+peppers?|jalapenos?|squash|zucchini|mushrooms?|asparagus|green\s+beans?|corn\s+on\s+the\s+cob|cabbage|cilantro|fresh\s+herbs?|produce)\b/i;
-const DEPT_PRODUCE_EXCLUSION_RE = /\b(?:juice|chips?|pie|canned|sauce|salsa|jam|jelly|preserves|candy|soda)\b/i;
+const DEPT_PRODUCE_EXCLUSION_RE = /\b(?:juice|chips?|pie|canned|sauce|salsa|jam|jelly|preserves|candy|soda|bread|toast|knots?|rolls?|buns?|bagels?|fries|tots?|crowns?|wedges|hash\s*browns?|mashed|scalloped|au\s+gratin|flakes|instant|crispy|crunchy|seasoned|breaded|battered|stuffed|crav'?n|pizza|pasta|ravioli|pierog(?:i|ies)|soup|chowder|butter|spread|dip|hummus|seasoning|salt|powder|waffles?|pancakes?|muffins?|turnover|strudel|cake|cookies?|crackers?|crisps?|skins?)\b/i;
 const DEPT_DAIRY_RE = /\b(?:milk|whole\s+milk|vitamin\s+d\s+milk|buttermilk|lactaid|fairlife|cheese|cheddar|mozzarella|colby\s+jack|monterey\s+jack|swiss|provolone|cream\s+cheese|cottage\s+cheese|ricotta|butter|margarine|country\s+crock|kerrygold|land\s+o\s*lakes|yogurt|greek\s+yogurt|chobani|yoplait|oikos|sour\s+cream|heavy\s+cream|half\s*&\s*half|half\s+and\s+half|creamer|coffee\s+mate|eggs|biscuits|crescent\s+rolls|cinnamon\s+rolls|orange\s+juice|refrigerated)\b/i;
 const DEPT_DAIRY_EXCLUSION_RE = /\b(?:peanut\s+butter|almond\s+butter|apple\s+butter|milk\s+chocolate|mac\s*(?:&|and)\s*cheese|evaporated|condensed|powdered|dry\s+milk)\b/i;
 const DEPT_SNACKS_DRINKS_RE = /\b(?:soda|cola|coca-cola|coke|pepsi|dr\s+pepper|sprite|mountain\s+dew|root\s+beer|7up|fanta|water|sparkling\s+water|la\s+croix|topo\s+chico|bottled\s+water|gatorade|powerade|bodyarmor|energy\s+drink|monster|red\s+bull|celsius|coffee|k-cups?|espresso|tea|sweet\s+tea|lemonade|juice|beer|wine|seltzer|chips|doritos|lay'?s|ruffles|cheetos|tostitos|pringles|fritos|crackers?|cheez-it|goldfish|ritz|triscuit|cookies?|oreo|chips\s+ahoy|pretzels?|popcorn|nuts|almonds|cashews|peanuts|candy|chocolate|m&m|snickers|reese|skittles|gummies|fruit\s+snacks?|granola\s+bars?|trail\s+mix)\b/i;
@@ -99,9 +103,11 @@ const state = {
     currentAds: [],
     rawFeed: [],
     weeklyPicks: [],
+    aiCache: new Map(),
     picksDrawerOpen: false,
     picksPermissionError: false,
     bigstarFlyer: null,
+    bigstarViewMode: 'deals',
     bigstarPageIndex: 0,
     bigstarZoom: 'fit',
     detailModalRawId: null,
@@ -198,7 +204,12 @@ function cacheDOMElements() {
 
     // Tab 2 Browse Circulars Elements
     elements.browseStoreRibbon = document.getElementById('browse-store-ribbon');
+    elements.bigstarModeBar = document.getElementById('bigstar-mode-bar');
+    elements.btnBigstarModeDeals = document.getElementById('btn-bigstar-mode-deals');
+    elements.btnBigstarModeFlyer = document.getElementById('btn-bigstar-mode-flyer');
     elements.browseBigstarViewer = document.getElementById('browse-bigstar-viewer');
+    elements.manageLastAdScan = document.getElementById('manage-last-ad-scan');
+    elements.manageLastBaselineRefresh = document.getElementById('manage-last-baseline-refresh');
     elements.bigstarStoreTitle = document.getElementById('bigstar-store-title');
     elements.bigstarPageCounter = document.getElementById('bigstar-page-counter');
     elements.bigstarViewport = document.getElementById('bigstar-viewport');
@@ -287,21 +298,6 @@ function escapeCsvField(val) {
     return str;
 }
 
-function getCanonicalStoreName(merchant) {
-    const m = String(merchant || '').trim();
-    const low = m.toLowerCase();
-    if (!low) return 'Other Store';
-    if (low.includes('super 1')) return 'Super 1 Foods';
-    if (low.includes('brookshire')) return "Brookshire's";
-    if (low.includes("mac's") || low.includes('macs fresh')) return "Mac's Fresh Market";
-    if (low.includes('spring market')) return 'Spring Market';
-    if (low.includes('walmart')) return 'Walmart';
-    if (low.includes("sam's") || low.includes('sams club')) return "Sam's Club";
-    if (low.includes('dollar general')) return 'Dollar General';
-    if (low.includes('target')) return 'Target';
-    return m;
-}
-
 function isSecondaryStore(merchant) {
     return SECONDARY_STORE_NAMES.has(getCanonicalStoreName(merchant));
 }
@@ -328,20 +324,178 @@ function getMacsLocationBadge(raw) {
     return null;
 }
 
-function getItemDepartment(raw) {
-    const existing = raw?.department;
-    if (existing && DEPARTMENTS_ORDER.includes(existing)) {
-        return existing;
+function normalizeDeptText(raw) {
+    const joined = [raw?.name || '', raw?.description || '', raw?.brand || ''].join(' ');
+    return joined.replace(/[\u2018\u2019`]/g, "'").replace(/\s+/g, ' ').trim();
+}
+
+function resolveRawWithAiCache(raw) {
+    if (!raw) return raw;
+    const fp = buildAiCacheKey(raw);
+    const cached = state.aiCache.get(fp);
+    if (!cached) return raw;
+
+    const merged = { ...raw };
+    if (cached.department && DEPARTMENTS_ORDER.includes(cached.department)) {
+        merged.ai_cached_department = cached.department;
+        merged.department_source = cached.source === 'user_override' ? 'user_override' : 'ai_cache';
     }
-    const text = [raw?.name || '', raw?.description || '', raw?.brand || ''].join(' ').trim();
+    if (cached.pricing_mode === 'per_lb' || cached.pricing_mode === 'per_package') {
+        merged.ai_pricing_mode = cached.pricing_mode;
+    }
+    if (cached.extracted_size && cached.extracted_unit) {
+        merged.ai_extracted_size = cached.extracted_size;
+        merged.ai_extracted_unit = cached.extracted_unit;
+    }
+    if (Array.isArray(cached.excluded_watchlist_ids) && cached.excluded_watchlist_ids.length > 0) {
+        const excl = new Set((raw.excluded_watchlist_ids || []).map(String));
+        for (const w of cached.excluded_watchlist_ids) {
+            if (w) excl.add(String(w));
+        }
+        merged.excluded_watchlist_ids = Array.from(excl);
+    }
+    return merged;
+}
+
+function mapUpstreamDepartment(rawCategories, text) {
+    if (!rawCategories) return null;
+    const cats = Array.isArray(rawCategories) ? rawCategories : [rawCategories];
+    for (const rawC of cats) {
+        const c = String(rawC || '').trim().toLowerCase();
+        if (!c || ['grocery', 'groceries', 'food', 'food items', 'fresh & frozen vegetables', 'other'].includes(c)) {
+            continue;
+        }
+        if (c.includes('frozen') || c.includes('ice cream')) return 'Frozen';
+        if (c.includes('pet') || c.includes('household') || c.includes('cleaning') || c.includes('paper') || c.includes('health') || c.includes('beauty')) {
+            return 'Household & Pet';
+        }
+        if (c.includes('meat') || c.includes('seafood') || c.includes('poultry') || c.includes('deli meat')) {
+            if (!DEPT_MEAT_EXCLUSION_RE.test(text)) return 'Meat & Seafood';
+        }
+        if (c.includes('dairy') || c.includes('refrigerated') || c.includes('cheese') || c.includes('eggs')) {
+            if (!DEPT_DAIRY_EXCLUSION_RE.test(text)) return 'Dairy & Refrigerated';
+        }
+        if (c.includes('produce') || c.includes('fresh fruit') || c.includes('fresh vegetable')) {
+            if (!DEPT_PRODUCE_EXCLUSION_RE.test(text) && !DEPT_FROZEN_RE.test(text)) return 'Produce';
+        }
+        if (c.includes('snack') || c.includes('beverage') || c.includes('drink') || c.includes('candy') || c.includes('soda')) {
+            return 'Snacks & Drinks';
+        }
+        if (c.includes('pantry') || c.includes('cereal') || c.includes('condiment') || c.includes('pasta') || c.includes('baking')) {
+            if (!DEPT_FROZEN_RE.test(text)) return 'Pantry & Cereal';
+        }
+    }
+    return null;
+}
+
+function getItemDepartment(raw) {
+    const resolved = resolveRawWithAiCache(raw);
+    const cachedDept = resolved?.ai_cached_department;
+    if (cachedDept && DEPARTMENTS_ORDER.includes(cachedDept)) {
+        return cachedDept;
+    }
+    const existing = resolved?.department;
+    const text = normalizeDeptText(resolved);
+
+    // If stored department is valid and NOT a false Produce tag caused by older rules, trust it
+    if (existing && DEPARTMENTS_ORDER.includes(existing) && existing !== 'Other Grocery') {
+        if (existing === 'Produce' && (DEPT_FROZEN_RE.test(text) || DEPT_PRODUCE_EXCLUSION_RE.test(text))) {
+            // Fall through to re-classify stale Produce items (e.g. Crav'n Flavor Potatoes / Garlic Bread)
+        } else {
+            return existing;
+        }
+    }
+
+    const upstreamDept = mapUpstreamDepartment(resolved?.raw_categories, text);
+    if (upstreamDept) return upstreamDept;
+
     if (DEPT_HOUSEHOLD_PET_RE.test(text)) return 'Household & Pet';
-    if (DEPT_FROZEN_RE.test(text)) return 'Frozen';
+    if (DEPT_FROZEN_RE.test(text)) {
+        if (
+            /\bfresh\b/i.test(text)
+            && !/\bfrozen\b|\bbreaded\b|\bbattered\b|\bcrispy\b|\bnuggets?\b/i.test(text)
+            && DEPT_MEAT_SEAFOOD_RE.test(text)
+            && !DEPT_MEAT_EXCLUSION_RE.test(text)
+        ) {
+            return 'Meat & Seafood';
+        }
+        return 'Frozen';
+    }
     if (DEPT_MEAT_SEAFOOD_RE.test(text) && !DEPT_MEAT_EXCLUSION_RE.test(text)) return 'Meat & Seafood';
     if (DEPT_PRODUCE_RE.test(text) && !DEPT_PRODUCE_EXCLUSION_RE.test(text)) return 'Produce';
     if (DEPT_DAIRY_RE.test(text) && !DEPT_DAIRY_EXCLUSION_RE.test(text)) return 'Dairy & Refrigerated';
     if (DEPT_SNACKS_DRINKS_RE.test(text)) return 'Snacks & Drinks';
     if (DEPT_PANTRY_CEREAL_RE.test(text)) return 'Pantry & Cereal';
     return 'Other Grocery';
+}
+
+function resolveAdLinks(obj) {
+    if (!obj) return { storeAdUrl: null, flippUrl: null, adUrl: null, flyerPageIndex: null };
+    let storeAdUrl = obj.store_ad_url || null;
+    let flippUrl = obj.flipp_url || null;
+    const canonStore = getCanonicalStoreName(obj.merchant || obj.store);
+    const itemId = String(obj.raw_id || obj.item_id || obj.id || '');
+    const numericIdMatch = itemId.match(/(\d{6,})$/);
+
+    if (!flippUrl && (obj.source === 'Flipp' || (numericIdMatch && ['Super 1 Foods', "Brookshire's", 'Walmart', "Sam's Club", 'Dollar General', 'Target'].includes(canonStore)))) {
+        if (numericIdMatch) {
+            flippUrl = `https://flipp.com/en-us/monroe-la/item/${numericIdMatch[1]}`;
+        } else if (obj.flyer_id && /^\d+$/.test(String(obj.flyer_id))) {
+            flippUrl = `https://flipp.com/en-us/monroe-la/weekly_ad/${obj.flyer_id}`;
+        }
+    }
+    if (!storeAdUrl && canonStore === "Mac's Fresh Market") {
+        storeAdUrl = 'https://www.macsfreshmarket.com/weekly-ad';
+    } else if (!storeAdUrl && canonStore === 'Spring Market') {
+        storeAdUrl = 'https://springmarket.com/weekly-ad';
+    } else if (!storeAdUrl && canonStore === 'Big Star / Harvest Foods') {
+        storeAdUrl = 'https://www.bigstarla.com/WeeklyAd/Store/3152/';
+    }
+
+    const adUrl = obj.ad_url || storeAdUrl || flippUrl || null;
+    const flyerPageIndex = (obj.flyer_page_index !== null && obj.flyer_page_index !== undefined && Number.isFinite(Number(obj.flyer_page_index)))
+        ? Number(obj.flyer_page_index)
+        : null;
+    return { storeAdUrl, flippUrl, adUrl, flyerPageIndex };
+}
+
+function getRawSizeAndUnitReadout(raw) {
+    const resolved = resolveRawWithAiCache(raw);
+    const estUnit = inferQuickUnit(resolved);
+    const norm = normalizeDeal(resolved, { target_unit: estUnit, default_package_size: null });
+
+    const extSize = norm.extracted_size !== null && norm.extracted_size !== undefined
+        ? Number(norm.extracted_size)
+        : (raw?.extracted_size !== null && raw?.extracted_size !== undefined ? Number(raw.extracted_size) : null);
+    const extUnit = norm.extracted_unit || raw?.extracted_unit || null;
+    const isPerLbAd = !!norm.is_per_lb_ad;
+    const hasPackSize = extSize !== null && Number.isFinite(extSize) && extSize > 0 && extUnit && !(extSize === 1 && extUnit === 'ea');
+
+    let sizePillText = '';
+    if (hasPackSize) {
+        const sizeNumStr = Number(extSize.toFixed(2)).toString();
+        sizePillText = (isPerLbAd && extUnit === 'lb' && extSize > 1)
+            ? `${sizeNumStr} lb pack`
+            : `${sizeNumStr} ${extUnit}`;
+    }
+
+    let unitPriceText = '';
+    let packCheckoutText = '';
+    if (norm.normalized_unit_price !== null && Number.isFinite(norm.normalized_unit_price)) {
+        if (isPerLbAd && extUnit === 'lb' && extSize > 1 && norm.register_pack_price) {
+            packCheckoutText = `~$${Number(norm.register_pack_price).toFixed(2)}/pack`;
+        } else if (hasPackSize && norm.target_unit && norm.target_unit !== 'ea') {
+            unitPriceText = `$${Number(norm.normalized_unit_price).toFixed(2)}/${norm.target_unit}`;
+        }
+    }
+
+    return {
+        norm,
+        isPerLbAd,
+        sizePillText,
+        unitPriceText,
+        packCheckoutText
+    };
 }
 
 function getRawDealMeta(raw) {
@@ -506,7 +660,21 @@ function initFirestoreListeners() {
             renderPicksDrawer();
         }
     });
-    state.unsubscribes.push(unsubPicks);
+    // 7. Learned AI & User Override Cache Listener
+    const unsubAiCache = onSnapshot(collection(db, GROCERY_COLLECTIONS.ai_cache), (snapshot) => {
+        const nextMap = new Map();
+        for (const d of snapshot.docs) {
+            const data = { id: d.id, ...d.data() };
+            if (data.fingerprint) {
+                nextMap.set(data.fingerprint, data);
+            }
+        }
+        state.aiCache = nextMap;
+        renderPriceBook();
+        if (state.currentTab === 'rawfeed') renderRawFeed();
+        if (state.detailModalRawId) renderCircularDetailModal(state.detailModalRawId);
+    }, (err) => console.warn('AI cache listener note:', err.message || err));
+    state.unsubscribes.push(unsubAiCache);
 }
 
 // ----------------------------------------------------
@@ -533,6 +701,22 @@ function updateSyncUI() {
     if (elements.lastScanTime && state.syncState.last_ad_scan) {
         const d = new Date(state.syncState.last_ad_scan);
         elements.lastScanTime.textContent = d.toLocaleDateString() + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    }
+    if (elements.manageLastAdScan) {
+        if (state.syncState.last_ad_scan) {
+            const d = new Date(state.syncState.last_ad_scan);
+            elements.manageLastAdScan.textContent = d.toLocaleDateString() + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        } else {
+            elements.manageLastAdScan.textContent = 'Never';
+        }
+    }
+    if (elements.manageLastBaselineRefresh) {
+        if (state.syncState.last_baseline_refresh) {
+            const d = new Date(state.syncState.last_baseline_refresh);
+            elements.manageLastBaselineRefresh.textContent = d.toLocaleDateString() + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        } else {
+            elements.manageLastBaselineRefresh.textContent = 'Not yet run';
+        }
     }
 }
 
@@ -851,6 +1035,11 @@ function renderPriceBook() {
                         : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200';
                     const pickBtnIcon = picked ? 'fa-check' : 'fa-plus';
                     const pickBtnText = picked ? 'Picked' : '+ Pick';
+                    const links = resolveAdLinks(ad);
+                    const extLinkTitle = links.storeAdUrl ? 'Open store ad' : 'View on Flipp';
+                    const extLinkHtml = links.adUrl
+                        ? `<a href="${escapeHtml(links.adUrl)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()" class="btn-ext-link" title="${escapeHtml(extLinkTitle)}"><i class="fas fa-external-link-alt"></i></a>`
+                        : '';
 
                     return `
                         <div class="bg-white rounded-xl border border-slate-200 p-3 shadow-xs flex gap-3 items-start">
@@ -869,9 +1058,12 @@ function renderPriceBook() {
                                         $${adUnitPriceStr}<span class="text-xs font-normal text-slate-500">/${escapeHtml(unit)}</span>
                                         ${adPackHtml}
                                     </div>
-                                    <button type="button" onclick="event.stopPropagation(); addDealToPicks('${escapeHtml(ad.id)}')" class="px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all flex items-center gap-1 flex-shrink-0 ${pickBtnClass}">
-                                        <i class="fas ${pickBtnIcon}"></i> ${pickBtnText}
-                                    </button>
+                                    <div class="flex items-center gap-1 flex-shrink-0">
+                                        ${extLinkHtml}
+                                        <button type="button" onclick="event.stopPropagation(); addDealToPicks('${escapeHtml(ad.id)}')" class="px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-all flex items-center gap-1 flex-shrink-0 ${pickBtnClass}">
+                                            <i class="fas ${pickBtnIcon}"></i> ${pickBtnText}
+                                        </button>
+                                    </div>
                                 </div>
                                 ${adComboBadge ? `<div class="mt-1">${adComboBadge}</div>` : ''}
                                 <div class="text-[11px] text-slate-500 truncate mt-0.5">${escapeHtml(adNoteLine)}</div>
@@ -935,12 +1127,15 @@ function buildRawMatchIndex() {
 function getRawMatchStatus(raw, matchIndex) {
     const rawKey = String(raw.raw_id || raw.id || '');
     const indexed = matchIndex.get(rawKey);
-    const widSet = new Set(Array.isArray(raw.matched_watchlist_ids) ? raw.matched_watchlist_ids : []);
+    const exclSet = new Set((resolveRawWithAiCache(raw).excluded_watchlist_ids || []).map(String));
+    const widSet = new Set((Array.isArray(raw.matched_watchlist_ids) ? raw.matched_watchlist_ids : []).filter(w => !exclSet.has(String(w))));
     if (indexed) {
-        for (const wid of indexed.watchlistIds) widSet.add(wid);
+        for (const wid of indexed.watchlistIds) {
+            if (!exclSet.has(String(wid))) widSet.add(wid);
+        }
     }
     const watchlistIds = Array.from(widSet);
-    const beatsBaseline = Boolean((indexed && indexed.beatsBaseline) || raw.beats_baseline);
+    const beatsBaseline = Boolean((indexed && indexed.beatsBaseline) || (watchlistIds.length > 0 && raw.beats_baseline));
     return {
         isTracked: watchlistIds.length > 0,
         beatsBaseline,
@@ -987,7 +1182,7 @@ function renderBrowseStoreRibbon(nonExpiredRaw) {
         </button>`);
 
     const primaryStores = Array.from(groups.keys())
-        .filter(s => !SECONDARY_STORE_NAMES.has(s))
+        .filter(s => !SECONDARY_STORE_NAMES.has(s) && s !== 'Big Star / Harvest Foods')
         .sort((a, b) => {
             const ra = getStoreSortRank(a);
             const rb = getStoreSortRank(b);
@@ -1007,15 +1202,24 @@ function renderBrowseStoreRibbon(nonExpiredRaw) {
             </button>`);
     }
 
-    // Big Star / Harvest Foods pill
+    // Unified Big Star / Harvest Foods pill (handles both Extracted Deals & Flyer Pages)
     const bigstarPages = getBigStarPages();
-    if (bigstarPages.length > 0) {
+    const bigstarItems = groups.get('Big Star / Harvest Foods') || [];
+    if (bigstarPages.length > 0 || bigstarItems.length > 0) {
         const isBsActive = selectedStore === '__bigstar__' ? 'active' : '';
+        let bsCountLabel = '';
+        if (bigstarItems.length > 0 && bigstarPages.length > 0) {
+            bsCountLabel = `(${bigstarItems.length} deals \u2022 ${bigstarPages.length}p)`;
+        } else if (bigstarItems.length > 0) {
+            bsCountLabel = `(${bigstarItems.length} deals)`;
+        } else {
+            bsCountLabel = `(${bigstarPages.length} Pages)`;
+        }
         pills.push(`
             <button type="button" onclick="selectBrowseStore('__bigstar__')" class="store-pill store-pill-bigstar ${isBsActive}">
                 <i class="fas fa-images"></i>
                 <span>Big Star / Harvest Foods</span>
-                <span class="font-bold">(${bigstarPages.length} Pages)</span>
+                <span class="font-bold">${escapeHtml(bsCountLabel)}</span>
             </button>`);
     } else if (selectedStore === '__bigstar__') {
         state.rawFeedFilters.store = 'all';
@@ -1082,11 +1286,41 @@ function renderBrowseDeptBar(storeScopedItems) {
     elements.browseDeptBar.innerHTML = pills.join('');
 }
 
-function renderBigStarViewer() {
+function updateBigStarModeToggleUI(hasDeals) {
+    if (elements.btnBigstarModeDeals) {
+        elements.btnBigstarModeDeals.disabled = !hasDeals;
+        elements.btnBigstarModeDeals.className = state.bigstarViewMode === 'deals'
+            ? 'px-3 py-1.5 rounded-lg bg-amber-600 text-white transition-all flex items-center gap-1.5 min-h-[34px]'
+            : 'px-3 py-1.5 rounded-lg text-amber-900 hover:bg-amber-50 transition-all flex items-center gap-1.5 min-h-[34px]';
+    }
+    if (elements.btnBigstarModeFlyer) {
+        elements.btnBigstarModeFlyer.className = state.bigstarViewMode === 'flyer'
+            ? 'px-3 py-1.5 rounded-lg bg-amber-600 text-white transition-all flex items-center gap-1.5 min-h-[34px]'
+            : 'px-3 py-1.5 rounded-lg text-amber-900 hover:bg-amber-50 transition-all flex items-center gap-1.5 min-h-[34px]';
+    }
+}
+
+function renderBigStarViewer(bigstarItemsCount = 0) {
     if (!elements.browseBigstarViewer || !elements.browseItemsSection) return;
 
     const pages = getBigStarPages();
-    if (state.rawFeedFilters.store !== '__bigstar__' || pages.length === 0) {
+    const isBigStarSelected = state.rawFeedFilters.store === '__bigstar__';
+    if (!isBigStarSelected) {
+        if (elements.bigstarModeBar) elements.bigstarModeBar.classList.add('hidden');
+        elements.browseBigstarViewer.classList.add('hidden');
+        elements.browseItemsSection.classList.remove('hidden');
+        return;
+    }
+
+    if (elements.bigstarModeBar) elements.bigstarModeBar.classList.remove('hidden');
+
+    const effectiveMode = (bigstarItemsCount === 0 && pages.length > 0) ? 'flyer' : state.bigstarViewMode;
+    if (state.bigstarViewMode !== effectiveMode) {
+        state.bigstarViewMode = effectiveMode;
+    }
+    updateBigStarModeToggleUI(bigstarItemsCount > 0);
+
+    if (effectiveMode === 'deals' || pages.length === 0) {
         elements.browseBigstarViewer.classList.add('hidden');
         elements.browseItemsSection.classList.remove('hidden');
         return;
@@ -1154,13 +1388,29 @@ function renderBrowseCard(it, matchIndex) {
     const macsLoc = getMacsLocationBadge(it);
     const dept = getItemDepartment(it);
     const picked = isDealPicked('rawfeed', it.id);
+    const readout = getRawSizeAndUnitReadout(it);
+    const links = resolveAdLinks(it);
 
-    const priceDisplay = meta.numericPrice !== null
-        ? `$${meta.numericPrice.toFixed(2)}`
-        : (it.price_text || 'See ad');
+    let priceDisplay = it.price_text || 'See ad';
+    if (meta.numericPrice !== null) {
+        priceDisplay = readout.isPerLbAd
+            ? `$${meta.numericPrice.toFixed(2)}/lb`
+            : `$${meta.numericPrice.toFixed(2)}`;
+    }
 
     const origPriceHtml = (meta.origPrice && meta.numericPrice && meta.origPrice > meta.numericPrice)
         ? `<div class="text-[11px] text-slate-400 line-through">$${meta.origPrice.toFixed(2)}</div>`
+        : '';
+
+    const sizePillHtml = readout.sizePillText
+        ? `<span class="badge badge-size text-[10px] py-0">${escapeHtml(readout.sizePillText)}</span>`
+        : '';
+    const unitReadoutText = readout.packCheckoutText || readout.unitPriceText;
+    const unitReadoutHtml = unitReadoutText
+        ? `<span class="text-[11px] font-bold text-indigo-700">${escapeHtml(unitReadoutText)}</span>`
+        : '';
+    const sizeAndUnitRow = (sizePillHtml || unitReadoutHtml)
+        ? `<div class="flex items-center justify-end gap-1 flex-wrap mt-0.5">${sizePillHtml}${unitReadoutHtml}</div>`
         : '';
 
     const discountBadge = (meta.discountPct && meta.discountPct > 0)
@@ -1199,6 +1449,9 @@ function renderBrowseCard(it, matchIndex) {
 
     const itemTitle = it.name || '';
     const itemDesc = it.description || it.sale_story || '';
+    const itemDescHtml = itemDesc
+        ? `<p class="text-[11px] text-slate-500 mt-1 line-clamp-2 italic">${escapeHtml(itemDesc)}</p>`
+        : '';
 
     const pickBtnClass = picked
         ? 'bg-emerald-600 text-white border-emerald-600'
@@ -1216,6 +1469,11 @@ function renderBrowseCard(it, matchIndex) {
                 <i class="fas fa-plus"></i> + Track
            </button>`;
 
+    const extTitle = links.storeAdUrl ? 'View Store Ad' : 'View on Flipp';
+    const extBtnHtml = links.adUrl
+        ? `<a href="${escapeHtml(links.adUrl)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()" class="btn-ext-link min-w-[38px] min-h-[38px] flex-shrink-0" title="${escapeHtml(extTitle)}"><i class="fas fa-external-link-alt"></i></a>`
+        : '';
+
     return `
         <div onclick="openCircularDetailModal('${escapeHtml(it.id)}')" class="bg-white rounded-xl border border-slate-200 shadow-xs p-3.5 flex flex-col justify-between hover:border-emerald-400 hover:shadow-md transition-all group cursor-pointer">
             <div>
@@ -1228,6 +1486,7 @@ function renderBrowseCard(it, matchIndex) {
                     <div class="text-right flex-shrink-0">
                         <div class="font-extrabold text-emerald-600 text-base leading-tight">${escapeHtml(priceDisplay)}</div>
                         ${origPriceHtml}
+                        ${sizeAndUnitRow}
                         ${discountBadge}
                     </div>
                 </div>
@@ -1236,7 +1495,7 @@ function renderBrowseCard(it, matchIndex) {
                     <div class="min-w-0 flex-1">
                         <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-0.5">${escapeHtml(dept)}</div>
                         <h4 class="font-bold text-slate-800 text-sm line-clamp-2 leading-snug group-hover:text-emerald-700 transition-colors">${escapeHtml(itemTitle)}</h4>
-                        <p class="text-xs text-slate-500 mt-1 line-clamp-2">${escapeHtml(itemDesc)}</p>
+                        ${itemDescHtml}
                     </div>
                 </div>
                 ${condRowHtml}
@@ -1244,6 +1503,7 @@ function renderBrowseCard(it, matchIndex) {
             <div class="flex items-center gap-2 pt-2 border-t border-slate-100">
                 ${pickBtnHtml}
                 ${trackBtnHtml}
+                ${extBtnHtml}
             </div>
         </div>`;
 }
@@ -1254,10 +1514,15 @@ function renderBrowseListRow(it, matchIndex) {
     const canonicalStore = getCanonicalStoreName(it.merchant);
     const macsLoc = getMacsLocationBadge(it);
     const picked = isDealPicked('rawfeed', it.id);
+    const readout = getRawSizeAndUnitReadout(it);
+    const links = resolveAdLinks(it);
 
-    const priceDisplay = meta.numericPrice !== null
-        ? `$${meta.numericPrice.toFixed(2)}`
-        : (it.price_text || 'See ad');
+    let priceDisplay = it.price_text || 'See ad';
+    if (meta.numericPrice !== null) {
+        priceDisplay = readout.isPerLbAd
+            ? `$${meta.numericPrice.toFixed(2)}/lb`
+            : `$${meta.numericPrice.toFixed(2)}`;
+    }
 
     const origSpan = (meta.origPrice && meta.numericPrice && meta.origPrice > meta.numericPrice)
         ? `<span class="text-[11px] text-slate-400 line-through ml-1">$${meta.origPrice.toFixed(2)}</span>`
@@ -1267,6 +1532,14 @@ function renderBrowseListRow(it, matchIndex) {
         ? `<span class="badge badge-beat text-[10px] py-0">${meta.discountPct}% off</span>`
         : '';
 
+    const sizeBadgeRow = readout.sizePillText
+        ? `<span class="badge badge-size text-[10px] py-0">${escapeHtml(readout.sizePillText)}</span>`
+        : '';
+    const unitReadoutText = readout.packCheckoutText || readout.unitPriceText;
+    const unitSubHtml = unitReadoutText
+        ? `<div class="text-[11px] font-bold text-indigo-700">${escapeHtml(unitReadoutText)}</div>`
+        : '';
+
     const thumbHtml = it.image_url
         ? `<img src="${escapeHtml(it.image_url)}" alt="" loading="lazy" class="w-11 h-11 object-contain rounded-lg border bg-slate-50 p-0.5 flex-shrink-0" />`
         : `<div class="w-11 h-11 rounded-lg bg-slate-100 flex items-center justify-center text-slate-300 flex-shrink-0"><i class="fas fa-shopping-basket"></i></div>`;
@@ -1274,6 +1547,7 @@ function renderBrowseListRow(it, matchIndex) {
     const badges = [];
     if (matchStatus.beatsBaseline) badges.push(`<span class="badge badge-beat text-[10px] py-0">Beats Baseline</span>`);
     else if (matchStatus.isTracked) badges.push(`<span class="badge badge-tracked text-[10px] py-0">Tracked</span>`);
+    if (sizeBadgeRow) badges.push(sizeBadgeRow);
     if (meta.isBogo) badges.push(`<span class="badge badge-bogo text-[10px] py-0">BOGO</span>`);
     if (meta.isMultibuy && meta.multibuy) badges.push(`<span class="badge badge-multibuy text-[10px] py-0">${meta.multibuy.qty}/$${meta.multibuy.total}</span>`);
     else if (meta.isMultibuy) badges.push(`<span class="badge badge-multibuy text-[10px] py-0">Multi-Buy</span>`);
@@ -1289,6 +1563,11 @@ function renderBrowseListRow(it, matchIndex) {
         ? `<button type="button" onclick="event.stopPropagation(); editWatchlistItem('${escapeHtml(matchStatus.primaryWatchlistId)}')" class="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white rounded-lg text-xs font-bold border border-indigo-200 transition-all whitespace-nowrap"><i class="fas fa-sliders"></i> Edit</button>`
         : `<button type="button" onclick="event.stopPropagation(); openTrackModalFromRaw('${escapeHtml(it.id)}')" class="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-600 text-emerald-700 hover:text-white rounded-lg text-xs font-bold border border-emerald-200 transition-all whitespace-nowrap"><i class="fas fa-plus"></i> Track</button>`;
 
+    const extTitle = links.storeAdUrl ? 'View Store Ad' : 'View on Flipp';
+    const extLinkHtml = links.adUrl
+        ? `<a href="${escapeHtml(links.adUrl)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()" class="btn-ext-link" title="${escapeHtml(extTitle)}"><i class="fas fa-external-link-alt"></i></a>`
+        : '';
+
     const descLine = it.description || it.sale_story || '';
 
     return `
@@ -1300,14 +1579,16 @@ function renderBrowseListRow(it, matchIndex) {
                     <span class="badge badge-store text-[10px] py-0">${escapeHtml(canonicalStore)}</span>
                     ${badges.join('')}
                 </div>
-                ${descLine ? `<div class="text-xs text-slate-500 truncate mt-0.5">${escapeHtml(descLine)}</div>` : ''}
+                ${descLine ? `<div class="text-xs text-slate-500 italic truncate mt-0.5">${escapeHtml(descLine)}</div>` : ''}
             </div>
             <div class="flex items-center gap-3 ml-auto flex-shrink-0">
                 <div class="text-right">
                     <div class="font-extrabold text-emerald-600 text-sm">${escapeHtml(priceDisplay)}${origSpan}</div>
+                    ${unitSubHtml}
                     ${discountSpan}
                 </div>
                 <div class="flex items-center gap-1.5">
+                    ${extLinkHtml}
                     <button type="button" onclick="event.stopPropagation(); addRawItemToPicks('${escapeHtml(it.id)}')" class="px-2.5 py-1.5 rounded-lg text-xs font-bold border transition-all whitespace-nowrap ${pickBtnClass}">
                         <i class="fas ${picked ? 'fa-check' : 'fa-plus'}"></i> ${picked ? 'Picked' : 'Pick'}
                     </button>
@@ -1321,10 +1602,11 @@ function renderRawFeed() {
     if (!elements.rawFeedContainer) return;
 
     const nonExpiredRaw = state.rawFeed.filter(it => !formatValidWindow(it.valid_from, it.valid_to).isExpired);
+    const bigstarItemsCount = nonExpiredRaw.filter(it => getCanonicalStoreName(it.merchant) === 'Big Star / Harvest Foods').length;
     renderBrowseStoreRibbon(nonExpiredRaw);
-    renderBigStarViewer();
+    renderBigStarViewer(bigstarItemsCount);
 
-    if (state.rawFeedFilters.store === '__bigstar__') {
+    if (state.rawFeedFilters.store === '__bigstar__' && state.bigstarViewMode === 'flyer' && getBigStarPages().length > 0) {
         if (elements.rawFeedCount) {
             elements.rawFeedCount.textContent = `${getBigStarPages().length} flyer pages`;
         }
@@ -1333,7 +1615,9 @@ function renderRawFeed() {
 
     // 1. Store Scope Filtering (excludes DG & Target in 'all' unless toggled on)
     let storeScoped = nonExpiredRaw;
-    if (state.rawFeedFilters.store === 'all') {
+    if (state.rawFeedFilters.store === '__bigstar__') {
+        storeScoped = storeScoped.filter(it => getCanonicalStoreName(it.merchant) === 'Big Star / Harvest Foods');
+    } else if (state.rawFeedFilters.store === 'all') {
         if (!state.rawFeedFilters.showSecondaryInAll) {
             storeScoped = storeScoped.filter(it => !isSecondaryStore(it.merchant));
         }
@@ -1501,7 +1785,24 @@ window.setBigStarPage = (idx) => {
     const pages = getBigStarPages();
     if (pages.length === 0) return;
     state.bigstarPageIndex = Math.max(0, Math.min(pages.length - 1, idx));
-    renderBigStarViewer();
+    renderBigStarViewer(1);
+};
+
+window.setBigStarViewMode = (mode) => {
+    state.bigstarViewMode = mode === 'flyer' ? 'flyer' : 'deals';
+    renderRawFeed();
+};
+
+window.openBigStarFlyerPage = (pageIndex) => {
+    window.closeCircularDetailModal();
+    window.switchTab('rawfeed');
+    state.rawFeedFilters.store = '__bigstar__';
+    state.bigstarViewMode = 'flyer';
+    const pages = getBigStarPages();
+    if (pages.length > 0) {
+        state.bigstarPageIndex = Math.max(0, Math.min(pages.length - 1, Number(pageIndex) || 0));
+    }
+    renderRawFeed();
 };
 
 function updateBrowseViewToggleUI() {
@@ -1661,13 +1962,14 @@ function renderCircularDetailModal(rawId) {
     const dept = getItemDepartment(raw);
     const matchIndex = buildRawMatchIndex();
     const matchStatus = getRawMatchStatus(raw, matchIndex);
-
-    const estUnit = inferQuickUnit(raw);
-    const estMath = normalizeDeal(raw, { target_unit: estUnit, default_package_size: null });
+    const readout = getRawSizeAndUnitReadout(raw);
+    const estMath = readout.norm;
+    const links = resolveAdLinks(raw);
 
     const badges = [`<span class="badge badge-store font-bold">${escapeHtml(canonicalStore)}</span>`];
     if (macsLoc) badges.push(`<span class="badge badge-location">${escapeHtml(macsLoc)}</span>`);
     badges.push(`<span class="badge badge-store">${escapeHtml(dept)}</span>`);
+    if (readout.sizePillText) badges.push(`<span class="badge badge-size">${escapeHtml(readout.sizePillText)}</span>`);
     if (meta.isUpcoming) badges.push(`<span class="badge badge-upcoming"><i class="fas fa-clock"></i> ${escapeHtml(meta.windowStr || 'Upcoming')}</span>`);
     else if (meta.windowStr) badges.push(`<span class="badge badge-date"><i class="far fa-calendar-alt"></i> ${escapeHtml(meta.windowStr)}</span>`);
     if (meta.isBogo) badges.push(`<span class="badge badge-bogo"><i class="fas fa-tag"></i> BOGO</span>`);
@@ -1682,13 +1984,26 @@ function renderCircularDetailModal(rawId) {
         ? `<div class="bg-slate-50 border border-slate-200 rounded-xl p-4 flex items-center justify-center"><img src="${escapeHtml(raw.image_url)}" alt="" class="max-h-60 object-contain rounded" /></div>`
         : `<div class="bg-slate-100 border border-slate-200 rounded-xl p-8 flex items-center justify-center text-slate-300"><i class="fas fa-shopping-basket text-5xl"></i></div>`;
 
-    const priceDisplay = meta.numericPrice !== null ? `$${meta.numericPrice.toFixed(2)}` : (raw.price_text || 'See ad');
+    let priceDisplay = raw.price_text || 'See ad';
+    if (meta.numericPrice !== null) {
+        priceDisplay = readout.isPerLbAd
+            ? `$${meta.numericPrice.toFixed(2)}/lb`
+            : `$${meta.numericPrice.toFixed(2)}`;
+    }
     const origDisplay = (meta.origPrice && meta.numericPrice && meta.origPrice > meta.numericPrice)
         ? `<span class="text-sm text-slate-400 line-through ml-2">$${meta.origPrice.toFixed(2)}</span>`
         : '';
-    const unitEstHtml = estMath.normalized_unit_price !== null
-        ? `<div class="text-sm font-semibold text-indigo-700 mt-1">Est. Unit Price: $${estMath.normalized_unit_price.toFixed(2)} / ${escapeHtml(estMath.target_unit)}</div>`
+    const discountPill = meta.discountPct
+        ? `<span class="badge badge-beat">${meta.discountPct}% off</span>`
         : '';
+
+    let unitEstHtml = '';
+    if (readout.packCheckoutText && readout.sizePillText) {
+        unitEstHtml = `<div class="text-sm font-semibold text-indigo-700 mt-1">Pack Size: ${escapeHtml(readout.sizePillText)} &bull; Est. Checkout: ${escapeHtml(readout.packCheckoutText)}</div>`;
+    } else if (estMath.normalized_unit_price !== null) {
+        const szNote = readout.sizePillText ? ` (${escapeHtml(readout.sizePillText)})` : '';
+        unitEstHtml = `<div class="text-sm font-semibold text-indigo-700 mt-1">Est. Unit Price: $${estMath.normalized_unit_price.toFixed(2)} / ${escapeHtml(estMath.target_unit)}${szNote}</div>`;
+    }
 
     const fullDesc = raw.description || 'No additional description in circular.';
     const saleStoryHtml = raw.sale_story
@@ -1698,6 +2013,35 @@ function renderCircularDetailModal(rawId) {
         ? `<div class="text-xs text-slate-500"><strong>Brand:</strong> ${escapeHtml(raw.brand)}</div>`
         : '';
 
+    const deptOptionsHtml = DEPARTMENTS_ORDER.map(d => {
+        const selAttr = d === dept ? 'selected' : '';
+        return `<option value="${escapeHtml(d)}" ${selAttr}>${escapeHtml(d)}</option>`;
+    }).join('');
+
+    let unmatchButtonsHtml = '';
+    if (matchStatus.watchlistIds.length > 0) {
+        const btns = matchStatus.watchlistIds.map(wid => {
+            const wObj = state.watchlist.find(w => w.id === wid);
+            const wLabel = wObj ? wObj.canonical_name : wid;
+            return `<button type="button" onclick="unmatchFalsePositive('${escapeHtml(raw.id)}', '${escapeHtml(wid)}')" class="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 rounded-lg text-[11px] font-bold transition-all flex items-center gap-1 min-h-[34px]"><i class="fas fa-ban"></i> Unmatch: ${escapeHtml(wLabel)}</button>`;
+        }).join('');
+        unmatchButtonsHtml = `<div class="flex flex-wrap gap-1.5 pt-2 border-t border-slate-200">${btns}</div>`;
+    }
+
+    const teachOnceHtml = `
+        <div class="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <label for="detail-dept-override" class="text-xs font-bold text-slate-600 flex items-center gap-1.5">
+                    <i class="fas fa-tag text-emerald-600"></i>
+                    <span>Department (Teach Once):</span>
+                </label>
+                <select id="detail-dept-override" onchange="saveUserDepartmentOverride('${escapeHtml(raw.id)}', this.value)" class="bg-white border border-slate-300 text-slate-800 text-xs rounded-lg px-2.5 py-1.5 font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500/30 min-h-[34px]">
+                    ${deptOptionsHtml}
+                </select>
+            </div>
+            ${unmatchButtonsHtml}
+        </div>`;
+
     elements.detailModalBody.innerHTML = `
         ${imgBlock}
         <div>
@@ -1706,17 +2050,21 @@ function renderCircularDetailModal(rawId) {
             <div class="mt-2 flex items-baseline flex-wrap gap-2">
                 <span class="text-2xl font-black text-emerald-600">${escapeHtml(priceDisplay)}</span>
                 ${origDisplay}
-                ${meta.discountPct ? `<span class="badge badge-beat">${meta.discountPct}% off</span>` : ''}
+                ${discountPill}
             </div>
             ${unitEstHtml}
         </div>
-        <div class="text-sm text-slate-700 leading-relaxed bg-slate-50 p-3 rounded-xl border border-slate-200">${escapeHtml(fullDesc)}</div>
-        ${saleStoryHtml}`;
+        <div class="text-xs text-slate-600 leading-relaxed bg-slate-50 p-3 rounded-xl border border-slate-200 italic">${escapeHtml(fullDesc)}</div>
+        ${saleStoryHtml}
+        ${teachOnceHtml}`;
 
     const picked = isDealPicked('rawfeed', raw.id);
     const pickBtnClass = picked
         ? 'bg-emerald-600 text-white border-emerald-600'
         : 'bg-amber-400 hover:bg-amber-300 text-slate-900 border-amber-300';
+    const pickBtnLabel = picked ? "In This Week's Picks (+1)" : "+ Add to This Week's Picks";
+    const pickBtnIcon = picked ? 'fa-check' : 'fa-basket-shopping';
+
     const trackActionBtn = matchStatus.primaryWatchlistId
         ? `<button type="button" onclick="closeCircularDetailModal(); editWatchlistItem('${escapeHtml(matchStatus.primaryWatchlistId)}')" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 min-h-[40px]">
                 <i class="fas fa-sliders"></i> Edit Watchlist Rule
@@ -1725,13 +2073,144 @@ function renderCircularDetailModal(rawId) {
                 <i class="fas fa-plus"></i> + Track on Watchlist
            </button>`;
 
+    const adLinkBtns = [];
+    if (links.storeAdUrl) {
+        adLinkBtns.push(`<a href="${escapeHtml(links.storeAdUrl)}" target="_blank" rel="noopener noreferrer" class="px-3.5 py-2 bg-sky-600 hover:bg-sky-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 min-h-[40px]"><i class="fas fa-external-link-alt"></i> View Store Ad</a>`);
+        if (links.flippUrl) {
+            adLinkBtns.push(`<a href="${escapeHtml(links.flippUrl)}" target="_blank" rel="noopener noreferrer" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold flex items-center gap-1 min-h-[40px]" title="View item on Flipp"><i class="fas fa-external-link-alt"></i> Flipp</a>`);
+        }
+    } else if (links.flippUrl) {
+        adLinkBtns.push(`<a href="${escapeHtml(links.flippUrl)}" target="_blank" rel="noopener noreferrer" class="px-3.5 py-2 bg-sky-600 hover:bg-sky-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 min-h-[40px]"><i class="fas fa-external-link-alt"></i> View on Flipp</a>`);
+    }
+    if (canonicalStore === 'Big Star / Harvest Foods' && links.flyerPageIndex !== null && getBigStarPages().length > 0) {
+        adLinkBtns.push(`<button type="button" onclick="openBigStarFlyerPage(${links.flyerPageIndex})" class="px-3.5 py-2 bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 rounded-xl text-xs font-bold flex items-center gap-1.5 min-h-[40px]"><i class="fas fa-images"></i> View Flyer Page ${links.flyerPageIndex + 1}</button>`);
+    }
+
     elements.detailModalActions.innerHTML = `
+        ${adLinkBtns.join('')}
         <button type="button" onclick="addRawItemToPicks('${escapeHtml(raw.id)}')" class="px-4 py-2 rounded-xl text-xs font-extrabold border flex items-center gap-1.5 min-h-[40px] ${pickBtnClass}">
-            <i class="fas ${picked ? 'fa-check' : 'fa-basket-shopping'}"></i> ${picked ? "In This Week's Picks (+1)" : "+ Add to This Week's Picks"}
+            <i class="fas ${pickBtnIcon}"></i> ${pickBtnLabel}
         </button>
         ${trackActionBtn}
         <button type="button" onclick="closeCircularDetailModal()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold min-h-[40px]">Close</button>`;
 }
+
+window.saveUserDepartmentOverride = async (rawId, newDept) => {
+    const raw = state.rawFeed.find(r => r.id === rawId);
+    if (!raw || !DEPARTMENTS_ORDER.includes(newDept)) return;
+    try {
+        await ensureAuthReady();
+        const fp = buildAiCacheKey(raw);
+        const docId = aiCacheDocId(fp);
+        const existing = state.aiCache.get(fp) || {};
+        const nowIso = new Date().toISOString();
+
+        await setDoc(doc(db, GROCERY_COLLECTIONS.ai_cache, docId), {
+            id: docId,
+            fingerprint: fp.slice(0, 600),
+            source: 'user_override',
+            confidence: 1.0,
+            department: newDept,
+            pricing_mode: existing.pricing_mode ?? null,
+            extracted_size: existing.extracted_size ?? null,
+            extracted_unit: existing.extracted_unit ?? null,
+            excluded_watchlist_ids: Array.isArray(existing.excluded_watchlist_ids) ? existing.excluded_watchlist_ids : [],
+            raw_name: (raw.name || '').slice(0, 400) || null,
+            store: getCanonicalStoreName(raw.merchant).slice(0, 120) || null,
+            updated_at: nowIso
+        }, { merge: true });
+
+        await updateDoc(doc(db, GROCERY_COLLECTIONS.raw_feed, raw.id), {
+            department: newDept,
+            department_source: 'user_override'
+        });
+
+        raw.department = newDept;
+        raw.department_source = 'user_override';
+        if (state.currentTab === 'rawfeed') renderRawFeed();
+        if (state.detailModalRawId === raw.id) renderCircularDetailModal(raw.id);
+        showToast(`Saved department override: "${newDept}" (remembered for future scans).`);
+    } catch (err) {
+        console.error('Error saving department override:', err);
+        showToast('Failed to save department override: ' + (err.message || err));
+    }
+};
+
+window.unmatchFalsePositive = async (rawId, watchlistId) => {
+    const raw = state.rawFeed.find(r => r.id === rawId);
+    if (!raw || !watchlistId) return;
+    try {
+        await ensureAuthReady();
+        const fp = buildAiCacheKey(raw);
+        const docId = aiCacheDocId(fp);
+        const existing = state.aiCache.get(fp) || {};
+        const exclSet = new Set([
+            ...(Array.isArray(existing.excluded_watchlist_ids) ? existing.excluded_watchlist_ids : []),
+            ...(Array.isArray(raw.excluded_watchlist_ids) ? raw.excluded_watchlist_ids : []),
+            String(watchlistId)
+        ].map(String));
+        const exclList = Array.from(exclSet).slice(0, 20);
+        const nowIso = new Date().toISOString();
+
+        await setDoc(doc(db, GROCERY_COLLECTIONS.ai_cache, docId), {
+            id: docId,
+            fingerprint: fp.slice(0, 600),
+            source: 'user_override',
+            confidence: 1.0,
+            department: existing.department ?? null,
+            pricing_mode: existing.pricing_mode ?? null,
+            extracted_size: existing.extracted_size ?? null,
+            extracted_unit: existing.extracted_unit ?? null,
+            excluded_watchlist_ids: exclList,
+            raw_name: (raw.name || '').slice(0, 400) || null,
+            store: getCanonicalStoreName(raw.merchant).slice(0, 120) || null,
+            updated_at: nowIso
+        }, { merge: true });
+
+        const nextMatchedWids = (Array.isArray(raw.matched_watchlist_ids) ? raw.matched_watchlist_ids : [])
+            .filter(id => String(id) !== String(watchlistId));
+        await updateDoc(doc(db, GROCERY_COLLECTIONS.raw_feed, raw.id), {
+            excluded_watchlist_ids: exclList,
+            matched_watchlist_ids: nextMatchedWids
+        });
+
+        const rawItemKey = String(raw.raw_id || raw.id);
+        const adsToDelete = state.currentAds.filter(a =>
+            String(a.watchlist_id) === String(watchlistId)
+            && (String(a.item_id) === rawItemKey || String(a.item_id) === String(raw.id))
+        );
+        const ops = adsToDelete.map(a => ({
+            type: 'delete',
+            ref: doc(db, GROCERY_COLLECTIONS.ads_current, a.id)
+        }));
+        if (ops.length > 0) {
+            await commitInChunks(db, ops);
+        }
+
+        // Recompute stats for the affected watchlist item
+        const wItem = state.watchlist.find(w => w.id === watchlistId);
+        if (wItem) {
+            const remainingItemAds = state.currentAds.filter(a =>
+                String(a.watchlist_id) === String(watchlistId)
+                && !adsToDelete.some(del => del.id === a.id)
+                && !getDealTiming(a).isUpcoming
+                && !getDealTiming(a).isExpired
+            );
+            const histSnap = await getDocs(
+                query(collection(db, GROCERY_COLLECTIONS.price_history), where('watchlist_id', '==', watchlistId))
+            );
+            const validHist = histSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+            const stats = computeWatchlistStatsFromHistory(remainingItemAds, validHist);
+            await updateDoc(doc(db, GROCERY_COLLECTIONS.watchlist, watchlistId), stats);
+        }
+
+        showToast('Unmatched false positive and remembered permanently.');
+        if (state.detailModalRawId === raw.id) renderCircularDetailModal(raw.id);
+    } catch (err) {
+        console.error('Error unmatching false positive:', err);
+        showToast('Failed to unmatch deal: ' + (err.message || err));
+    }
+};
 
 window.openCircularDetailModal = (rawId) => {
     state.detailModalRawId = rawId;
@@ -2123,7 +2602,8 @@ window.saveTrackedItemFromModal = async (e) => {
         const matchedDeals = [];
         for (const raw of state.rawFeed) {
             if (formatValidWindow(raw.valid_from, raw.valid_to).isExpired) continue;
-            const matches = evaluateRawItem(raw, [itemData]);
+            const resolvedRaw = resolveRawWithAiCache(raw);
+            const matches = evaluateRawItem(resolvedRaw, [itemData]);
             for (const deal of matches) {
                 if (!deal.is_expired) matchedDeals.push(deal);
             }
@@ -2340,9 +2820,12 @@ window.addDealToPicks = async (adId) => {
         }
     }
 
-    const effPrice = ad.effective_price !== null && ad.effective_price !== undefined
-        ? Number(ad.effective_price)
-        : (ad.normalized_unit_price !== null && ad.normalized_unit_price !== undefined ? Number(ad.normalized_unit_price) : null);
+    const effPrice = ad.register_pack_price !== null && ad.register_pack_price !== undefined
+        ? Number(ad.register_pack_price)
+        : (ad.effective_price !== null && ad.effective_price !== undefined
+            ? Number(ad.effective_price)
+            : (ad.normalized_unit_price !== null && ad.normalized_unit_price !== undefined ? Number(ad.normalized_unit_price) : null));
+    const links = resolveAdLinks(ad);
 
     const payload = {
         id: buildPickId('pricebook', ad.id),
@@ -2355,9 +2838,17 @@ window.addDealToPicks = async (adId) => {
         quantity: 1,
         checked: false,
         effective_price: effPrice !== null && Number.isFinite(effPrice) ? parseFloat(effPrice.toFixed(2)) : null,
+        register_pack_price: ad.register_pack_price !== null && ad.register_pack_price !== undefined ? Number(ad.register_pack_price) : null,
+        is_per_lb_ad: !!ad.is_per_lb_ad,
+        extracted_size: ad.extracted_size !== null && ad.extracted_size !== undefined ? Number(ad.extracted_size) : null,
+        extracted_unit: ad.extracted_unit || null,
         normalized_unit_price: ad.normalized_unit_price !== null && ad.normalized_unit_price !== undefined ? Number(ad.normalized_unit_price) : null,
         target_unit: ad.target_unit || 'ea',
         price_text: effPrice !== null ? `$${effPrice.toFixed(2)}` : null,
+        store_ad_url: links.storeAdUrl || null,
+        flipp_url: links.flippUrl || null,
+        ad_url: links.adUrl || null,
+        flyer_id: ad.flyer_id ? String(ad.flyer_id) : null,
         valid_from: ad.valid_from || null,
         valid_to: ad.valid_to || null,
         date_window_str: timing.windowStr || null,
@@ -2376,10 +2867,14 @@ window.addRawItemToPicks = async (rawId) => {
     const raw = state.rawFeed.find(r => r.id === rawId);
     if (!raw) return;
 
-    const meta = getRawDealMeta(raw);
-    const estUnit = inferQuickUnit(raw);
-    const estMath = normalizeDeal(raw, { target_unit: estUnit, default_package_size: null });
-    const effPrice = estMath.effective_price !== null ? estMath.effective_price : meta.numericPrice;
+    const resolved = resolveRawWithAiCache(raw);
+    const meta = getRawDealMeta(resolved);
+    const estUnit = inferQuickUnit(resolved);
+    const estMath = normalizeDeal(resolved, { target_unit: estUnit, default_package_size: null });
+    const effPrice = estMath.register_pack_price !== null && estMath.register_pack_price !== undefined
+        ? estMath.register_pack_price
+        : (estMath.effective_price !== null ? estMath.effective_price : meta.numericPrice);
+    const links = resolveAdLinks(raw);
 
     const conditions = [];
     if (meta.isBogo) conditions.push('BOGO');
@@ -2404,9 +2899,17 @@ window.addRawItemToPicks = async (rawId) => {
         quantity: 1,
         checked: false,
         effective_price: effPrice !== null && Number.isFinite(effPrice) ? parseFloat(Number(effPrice).toFixed(2)) : null,
+        register_pack_price: estMath.register_pack_price !== null && estMath.register_pack_price !== undefined ? Number(estMath.register_pack_price) : null,
+        is_per_lb_ad: !!estMath.is_per_lb_ad,
+        extracted_size: estMath.extracted_size !== null && estMath.extracted_size !== undefined ? Number(estMath.extracted_size) : null,
+        extracted_unit: estMath.extracted_unit || null,
         normalized_unit_price: estMath.normalized_unit_price,
         target_unit: estMath.target_unit || estUnit,
         price_text: raw.price_text || (effPrice !== null ? `$${Number(effPrice).toFixed(2)}` : null),
+        store_ad_url: links.storeAdUrl || null,
+        flipp_url: links.flippUrl || null,
+        ad_url: links.adUrl || null,
+        flyer_id: raw.flyer_id ? String(raw.flyer_id) : null,
         valid_from: raw.valid_from || null,
         valid_to: raw.valid_to || null,
         date_window_str: meta.windowStr || null,
@@ -2562,9 +3065,14 @@ function renderPicksDrawer() {
             const eff = Number(p.effective_price);
             const hasEff = p.effective_price !== null && p.effective_price !== undefined && Number.isFinite(eff);
             const packPriceStr = hasEff ? `$${eff.toFixed(2)}` : (p.price_text || 'See ad');
-            const unitPriceStr = (p.normalized_unit_price !== null && p.normalized_unit_price !== undefined && Number.isFinite(Number(p.normalized_unit_price)))
-                ? `$${Number(p.normalized_unit_price).toFixed(2)}/${escapeHtml(p.target_unit || 'ea')}`
-                : '';
+            const hasUnit = p.normalized_unit_price !== null && p.normalized_unit_price !== undefined && Number.isFinite(Number(p.normalized_unit_price));
+            let unitSubLabel = '';
+            if (p.is_per_lb_ad && p.extracted_unit === 'lb' && Number(p.extracted_size) > 1 && hasUnit) {
+                const szStr = Number(Number(p.extracted_size).toFixed(2)).toString();
+                unitSubLabel = `$${Number(p.normalized_unit_price).toFixed(2)}/lb \u2022 ${szStr} lb pack (~${packPriceStr})`;
+            } else if (hasUnit) {
+                unitSubLabel = `($${Number(p.normalized_unit_price).toFixed(2)}/${escapeHtml(p.target_unit || 'ea')})`;
+            }
 
             let timingBadge = '';
             if (timing.isExpired) {
@@ -2588,6 +3096,10 @@ function renderPicksDrawer() {
             const titleClass = p.checked ? 'line-through text-slate-400' : 'text-slate-800';
             const checkedAttr = p.checked ? 'checked' : '';
             const rowOpacity = p.checked ? 'opacity-65 bg-slate-50' : 'bg-white';
+            const pLinks = resolveAdLinks(p);
+            const pExtLink = pLinks.adUrl
+                ? `<a href="${escapeHtml(pLinks.adUrl)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()" class="w-7 h-7 rounded-lg border border-slate-200 bg-slate-50 hover:bg-emerald-50 text-slate-500 hover:text-emerald-700 flex items-center justify-center" title="${escapeHtml(pLinks.storeAdUrl ? 'View Store Ad' : 'View on Flipp')}"><i class="fas fa-external-link-alt text-[11px]"></i></a>`
+                : '';
 
             return `
                 <div class="p-3 flex items-start gap-2.5 ${rowOpacity}">
@@ -2596,12 +3108,13 @@ function renderPicksDrawer() {
                         <div class="font-bold text-xs leading-snug ${titleClass}">${escapeHtml(p.title || '')}</div>
                         <div class="flex items-center gap-2 flex-wrap mt-1">
                             <span class="font-extrabold text-xs text-emerald-700">${escapeHtml(packPriceStr)}</span>
-                            ${unitPriceStr ? `<span class="text-[11px] text-slate-500">(${unitPriceStr})</span>` : ''}
+                            ${unitSubLabel ? `<span class="text-[11px] text-slate-500">${escapeHtml(unitSubLabel)}</span>` : ''}
                             ${timingBadge}
                         </div>
                         ${condBadges.length ? `<div class="flex flex-wrap gap-1 mt-1">${condBadges.join('')}</div>` : ''}
                     </div>
                     <div class="flex items-center gap-1 flex-shrink-0">
+                        ${pExtLink}
                         <button type="button" onclick="updatePickQty('${escapeHtml(p.id)}', -1)" class="w-7 h-7 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold flex items-center justify-center" title="Decrease quantity">-</button>
                         <span class="w-6 text-center text-xs font-extrabold text-slate-800">${qty}</span>
                         <button type="button" onclick="updatePickQty('${escapeHtml(p.id)}', 1)" class="w-7 h-7 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-bold flex items-center justify-center" title="Increase quantity">+</button>
@@ -2775,7 +3288,8 @@ window.rematchRawFeed = async () => {
         const matchedDeals = [];
         for (const raw of state.rawFeed) {
             if (formatValidWindow(raw.valid_from, raw.valid_to).isExpired) continue;
-            const deals = evaluateRawItem(raw, state.watchlist);
+            const resolvedRaw = resolveRawWithAiCache(raw);
+            const deals = evaluateRawItem(resolvedRaw, state.watchlist);
             for (const deal of deals) {
                 if (!deal.is_expired) matchedDeals.push(deal);
             }
