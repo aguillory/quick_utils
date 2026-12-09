@@ -168,13 +168,13 @@ export function extractPackageSizeAndUnit(text, targetUnit = null) {
     const mLb = t.match(/(?<![#a-z0-9.])(\d+(?:\.\d+)?)\s*(?:(?:-| )?(?:lbs?|pounds?)\b|#(?!\d))/i);
     if (mLb) return { size: parseFloat(mLb[1]), unit: 'lb' };
 
-    // 6. Weight in Grams
-    const mG = t.match(/(\d+(?:\.\d+)?)\s*(?:-| )?(?:g|grams?)\b/i);
-    if (mG) return { size: parseFloat(mG[1]), unit: 'g' };
-
-    // 7. Weight/Volume in Oz / Ounce
+    // 6. Weight/Volume in Oz / Ounce (before grams so '48g Whole Grain, 20 oz' -> 20 oz)
     const mOz = t.match(/(\d+(?:\.\d+)?)\s*(?:-| )?(?:fl(?:uid)?\.?\s*)?(?:oz\.?|ounces?)\b/i);
     if (mOz) return { size: parseFloat(mOz[1]), unit: 'oz' };
+
+    // 7. Weight in Grams (ignore nutrition-fact grams like '15g of protein per serving')
+    const mG = t.match(/(\d+(?:\.\d+)?)\s*(?:-| )?(?:g|grams?)\b(?!\s+(?:of\s+)?(?:protein|whole\s+grains?|fiber|sugar|fat|trans\s+fat|carbs?|sodium|collagen)\b)(?!\s+per\s+serving)/i);
+    if (mG) return { size: parseFloat(mG[1]), unit: 'g' };
 
     // 8. Count / Pods / Pacs
     const mCt = t.match(/(\d+)\s*(?:-| )?(?:ct|count|pods?|pacs?|tabs?|tablets?|capsules?|rolls?|sheets?|bags?|wipes?)\b/i);
