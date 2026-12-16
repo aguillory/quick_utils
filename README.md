@@ -13,6 +13,7 @@ This will be some quick utilities for me during my projects... These will likely
 * **[Farm Manager](https://aguillory.github.io/quick_utils/farm/index.html)** – Manage your herd, track your success.
 * **[Unified Nipto Dashboard](https://aguillory.github.io/quick_utils/nipto/common.html)** – Chore tracking, routines, and points leaderboard.
 * **[Nipto Chat Audit Log](https://aguillory.github.io/quick_utils/nipto/chat-admin.html)** – Audit log of deleted and edited messages.
+* **[AI Mediator](https://aguillory.github.io/quick_utils/mediator/index.html)** – Private two-profile relationship reflection, message drafting, and historical context retrieval.
 
 ### 🔓 Open Utilities
 * **[Tabular Recipe & Formulation Cards](https://aguillory.github.io/quick_utils/recipes/index.html)** – Cooking for Engineers-style recipe builder, batch scaler, and printable kitchen cards.
