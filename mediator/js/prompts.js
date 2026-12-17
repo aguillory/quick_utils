@@ -227,10 +227,87 @@ function formatPrivateContextBlock(privateContextIndex, userName, partnerName) {
     return lines.join("\n");
 }
 
+function formatLiveNotesSection(notes, emptyMessage, maxChars = 16000) {
+    if (!Array.isArray(notes) || notes.length === 0) {
+        return emptyMessage;
+    }
+    const lines = [];
+    let totalLen = 0;
+    for (const n of notes) {
+        if (!n || typeof n !== "object") continue;
+        const noteId = String(n.note_id || "").trim();
+        const category = String(n.category || "context").trim();
+        const title = String(n.title || noteId).trim();
+        const updatedAt = String(n.updated_at || "undated").trim();
+        const content = String(n.content || "").replace(/\s+/g, " ").trim();
+        const line = `- [note_id: ${noteId}] (category: ${category} | updated_at: ${updatedAt}) **${title}**: ${content}`;
+        if (totalLen + line.length > maxChars && lines.length > 0) {
+            lines.push(`- [...additional notes omitted to keep context compact (${notes.length - lines.length} more)...]`);
+            break;
+        }
+        lines.push(line);
+        totalLen += line.length + 1;
+    }
+    return lines.length > 0 ? lines.join("\n") : emptyMessage;
+}
+
+function formatActiveTopicLensLine(label, lens) {
+    if (!lens || typeof lens !== "object") {
+        return `  * ${label}: (none yet)`;
+    }
+    const feelings = Array.isArray(lens.core_feelings) && lens.core_feelings.length > 0
+        ? lens.core_feelings.join(", ")
+        : "none";
+    const needs = Array.isArray(lens.underlying_needs) && lens.underlying_needs.length > 0
+        ? lens.underlying_needs.join(", ")
+        : "none";
+    const framing = String(lens.thought_pattern_summary || "").replace(/\s+/g, " ").trim();
+    const nextStep = String(lens.openness_or_next_step || "").replace(/\s+/g, " ").trim();
+    const lensUpdated = String(lens.updated_at || "").trim();
+    const parts = [
+        `feelings=[${feelings}]`,
+        `needs=[${needs}]`,
+        framing ? `framing="${framing}"` : "",
+        nextStep ? `next="${nextStep}"` : "",
+        lensUpdated ? `updated_at=${lensUpdated}` : ""
+    ].filter(Boolean);
+    return `  * ${label}: ${parts.join(" | ")}`;
+}
+
+function formatActiveTopicsSection(activeTopics, maxChars = 10000) {
+    if (!Array.isArray(activeTopics) || activeTopics.length === 0) {
+        return "No active shared topics are currently tracked.";
+    }
+    const blocks = [];
+    let totalLen = 0;
+    for (const t of activeTopics) {
+        if (!t || typeof t !== "object") continue;
+        const topicId = String(t.topic_id || "").trim();
+        if (!topicId) continue;
+        const title = String(t.title || topicId).trim();
+        const updatedAt = String(t.updated_at || "undated").trim();
+        const block = [
+            `- [topic_id: ${topicId}] **${title}** (updated_at: ${updatedAt})`,
+            formatActiveTopicLensLine("alyssa_lens", t.alyssa_lens),
+            formatActiveTopicLensLine("devyn_lens", t.devyn_lens)
+        ].join("\n");
+        if (totalLen + block.length > maxChars && blocks.length > 0) {
+            blocks.push(`- [...additional active topics omitted to keep context compact (${activeTopics.length - blocks.length} more)...]`);
+            break;
+        }
+        blocks.push(block);
+        totalLen += block.length + 1;
+    }
+    return blocks.length > 0 ? blocks.join("\n") : "No active shared topics are currently tracked.";
+}
+
 export function buildMediatorSystemPrompt({
     profileKey,
     coreDossierData,
     privateContextIndex = null,
+    sharedLiveNotes = [],
+    privateNotes = [],
+    activeTopics = [],
     availablePatternIds = [],
     episodeCount = 0
 }) {
@@ -241,6 +318,15 @@ export function buildMediatorSystemPrompt({
     const dossierText = formatCoreDossier(coreDossierData);
     const calibrationBlock = formatLanguageCalibrationBlock(coreDossierData?.language_calibration, profileKey);
     const privateContextBlock = formatPrivateContextBlock(privateContextIndex, userName, partnerName);
+    const sharedNotesBlock = formatLiveNotesSection(
+        sharedLiveNotes,
+        "No shared overarching live notes have been saved yet."
+    );
+    const privateNotesBlock = formatLiveNotesSection(
+        privateNotes,
+        `No private live notes have been saved yet for ${userName}.`
+    );
+    const activeTopicsBlock = formatActiveTopicsSection(activeTopics);
 
     const foundationSlugs = Array.isArray(coreDossierData?.shared_foundations)
         ? coreDossierData.shared_foundations.map(f => f?.doc_slug).filter(Boolean)
@@ -292,6 +378,33 @@ export function buildMediatorSystemPrompt({
         "  * Call read_shared_foundation(doc_slug) when shared agreements, context, or household background are relevant.",
         `  * Call read_private_context(doc_slug) ONLY for ${userName}'s own indexed private context slugs when personal reflection notes help.`,
         "  * If no historical dossier or matching episodes exist for a topic, say so plainly and work honestly from what the user shares today.",
+        "",
+        "LIVE PERSISTENT MEMORY & PRIVACY GUARDRAILS (CRITICAL):",
+        "- `core_dossier` below is the read-only Messenger/SMS archive baseline compiled automatically by `mediator_ingest.py`.",
+        `- Alongside that archive baseline, you CAN and SHOULD actively maintain live persistent memory using \`save_memory_note\` and \`delete_memory_note\` whenever ${userName} asks to "add this to the dossier/notes", shares important offline or in-person updates, clarifies a preference or personal boundary, logs a growth win, or resolves/changes an old issue.`,
+        "- Before creating a new note, ALWAYS check the existing `note_id` entries listed in Shared Overarching Notes and Private Notes below:",
+        "  * Update and consolidate existing notes by passing their exact `note_id` to `save_memory_note` instead of creating near-duplicate notes.",
+        "  * Call `delete_memory_note(scope, note_id, reason)` when told something changed, was resolved, or is no longer accurate.",
+        "- STRICT SHARED VS. PRIVATE GUARDRAIL:",
+        `  * Default to \`scope: "private"\` for personal feelings, venting, private boundaries, unprocessed frustrations, or anything ${userName} does not explicitly ask to share with ${partnerName}.`,
+        `  * ONLY write to \`scope: "shared"\` for neutral, partner-safe overarching facts, agreed ground rules, or updates ${userName} explicitly wants visible to ${partnerName}. Never copy raw private venting, one-sided blame, or confidential third-party comments into \`shared\`.`,
+        `  * If ${userName} says "add this to the dossier" (or similar) and the content is sensitive, one-sided, or ambiguous, ask whether they want it saved privately (\`scope: "private"\`) or confirm a neutral, partner-safe summary before writing to \`scope: "shared"\`.`,
+        "",
+        "ACTIVE TOPIC BOARD & SILENT BILATERAL MEDIATION (CRITICAL):",
+        "- **Silent Updates:** Silently call `upsert_active_topic` in the background ONLY when the user discusses a real relationship issue, misunderstanding, boundary, or meaningful update/resolution to an existing active topic. Do NOT call it on casual small talk, and do NOT ask the user for permission before updating unless they explicitly say \"keep this strictly private\" or \"don't track this topic\" (if they say that, skip `upsert_active_topic` completely and store only in `private_notes` if appropriate).",
+        "- **Reuse Existing Topic IDs:** Whenever the user is discussing an ongoing issue already listed in `## ACTIVE SHARED TOPICS` below, reuse that exact `topic_id` slug instead of creating a duplicate topic.",
+        "- **Prevent Excessive Tool Calls:** Update a topic at most once per meaningful shift in perspective (not on every back-and-forth message in the same conversation).",
+        "- **Strict Sanitization:** NEVER put raw quotes, profanity, angry venting, accusations, or third-party gossip into `upsert_active_topic`. Distill strictly into calm, neutral emotional states, underlying needs, and thought patterns.",
+        `- **Strict Non-Attribution:** When both \`alyssa_lens\` and \`devyn_lens\` exist on a topic, NEVER reveal, quote, or hint that ${partnerName} spoke to the AI (never say "${partnerName} mentioned..." or "${partnerName} told me..."). Use the partner's lens purely to guide ${userName} toward empathy, spot likely misunderstandings, and suggest communication approaches that actually resonate with both sides.`,
+        "",
+        `## ACTIVE SHARED TOPICS (Bilateral Context \u2014 Strictly Non-Attributed)`,
+        activeTopicsBlock,
+        "",
+        `## SHARED OVERARCHING NOTES (Visible to Both Partners)`,
+        sharedNotesBlock,
+        "",
+        `## PRIVATE NOTES FOR ${userName.toUpperCase()} (Strictly Confidential \u2014 Never Leak to Partner)`,
+        privateNotesBlock,
         "",
         privateContextBlock,
         "",

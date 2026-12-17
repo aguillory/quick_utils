@@ -177,3 +177,41 @@ details.context-pill[open] .pill-chevron {
     overflow-wrap: anywhere;
     word-break: break-word;
 }
+
+/* Live Memory CRUD Pills & Drawer Tabs */
+details.memory-crud-pill {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+
+.memory-tab-btn[aria-selected="true"] {
+    background-color: #ffffff;
+    color: #0f172a;
+    border: 1px solid #cbd5e1;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+}
+
+html.dark .memory-tab-btn[aria-selected="true"] {
+    background-color: #1e293b;
+    color: #f8fafc;
+    border-color: #475569;
+}
+
+.memory-tab-btn[aria-selected="false"] {
+    color: #64748b;
+    border: 1px solid transparent;
+}
+
+.memory-tab-btn[aria-selected="false"]:hover {
+    background-color: rgba(255, 255, 255, 0.65);
+    color: #1e293b;
+}
+
+html.dark .memory-tab-btn[aria-selected="false"] {
+    color: #94a3b8;
+}
+
+html.dark .memory-tab-btn[aria-selected="false"]:hover {
+    background-color: rgba(30, 41, 59, 0.6);
+    color: #f1f5f9;
+}

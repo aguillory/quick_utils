@@ -1,5 +1,7 @@
 // Gemini Interactions API Client with Rolling History, Model Fallback & Tool Loop
 
+import { buildPrivacySafeToolCallLog } from "./memory.js";
+
 export const DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen";
 
 const STATIC_FALLBACK_MODELS = [
@@ -168,7 +170,7 @@ async function callWithModelFallback({ apiKey, activeModel, systemInstruction, t
             tools,
             inputSteps
         });
-        return { data, modelUsed: activeModel };
+        return { data, modelUsed: activeModel, fallbackUsed: false };
     } catch (firstErr) {
         if (!isRecoverableModelError(firstErr)) {
             throw firstErr;
@@ -196,7 +198,7 @@ async function callWithModelFallback({ apiKey, activeModel, systemInstruction, t
                     tools,
                     inputSteps
                 });
-                return { data, modelUsed: candidate };
+                return { data, modelUsed: candidate, fallbackUsed: true };
             } catch (candErr) {
                 lastErr = candErr;
                 if (!isRecoverableModelError(candErr)) {
@@ -206,6 +208,18 @@ async function callWithModelFallback({ apiKey, activeModel, systemInstruction, t
         }
         throw lastErr;
     }
+}
+
+function extractUsageTokens(data) {
+    const u = (data && typeof data === "object" && data.usage && typeof data.usage === "object")
+        ? data.usage
+        : {};
+    const rawIn = Number(u.total_input_tokens ?? u.input_tokens ?? u.prompt_token_count ?? u.promptTokenCount ?? 0);
+    const rawOut = Number(u.total_output_tokens ?? u.output_tokens ?? u.candidates_token_count ?? u.candidatesTokenCount ?? 0);
+    return {
+        input: Number.isFinite(rawIn) && rawIn > 0 ? Math.round(rawIn) : 0,
+        output: Number.isFinite(rawOut) && rawOut > 0 ? Math.round(rawOut) : 0
+    };
 }
 
 function extractOutputText(steps) {
@@ -228,71 +242,110 @@ export async function runMediatorTurn({
     executeTool,
     onStatus
 }) {
-    let activeModel = sanitizeModelName(preferredModel);
+    const turnStartMs = Date.now();
+    const initialModel = sanitizeModelName(preferredModel);
+    let activeModel = initialModel;
+    let fallbackUsed = false;
+    let totalInputTokens = 0;
+    let totalOutputTokens = 0;
     const workingSteps = buildRollingHistorySteps(priorMessages, userText, 30);
-    const toolPills = [];
+    const toolCalls = [];
 
-    for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-        const { data, modelUsed } = await callWithModelFallback({
+    const makeTelemetry = () => ({
+        model_used: activeModel,
+        fallback_used: fallbackUsed,
+        tool_call_count: toolCalls.length,
+        tool_calls: toolCalls.slice(0, 50),
+        excessive_tools: toolCalls.length >= 4,
+        input_tokens: totalInputTokens,
+        output_tokens: totalOutputTokens,
+        total_latency_ms: Math.max(0, Date.now() - turnStartMs)
+    });
+
+    try {
+        for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+            const { data, modelUsed, fallbackUsed: roundFallback } = await callWithModelFallback({
+                apiKey,
+                activeModel,
+                systemInstruction,
+                tools,
+                inputSteps: workingSteps,
+                onStatus
+            });
+            activeModel = modelUsed;
+            fallbackUsed = fallbackUsed || roundFallback || (modelUsed !== initialModel);
+
+            const usage = extractUsageTokens(data);
+            totalInputTokens += usage.input;
+            totalOutputTokens += usage.output;
+
+            const returnedSteps = Array.isArray(data?.steps) ? data.steps : [];
+            // Preserve all returned steps verbatim (including thought + signature)
+            workingSteps.push(...returnedSteps);
+
+            const functionCalls = returnedSteps.filter(s => s && s.type === "function_call");
+            if (functionCalls.length === 0) {
+                const finalText = extractOutputText(returnedSteps).trim();
+                if (!finalText) {
+                    throw new Error("Gemini returned an empty response.");
+                }
+                return {
+                    text: finalText,
+                    modelUsed: activeModel,
+                    telemetry: makeTelemetry()
+                };
+            }
+
+            for (const fc of functionCalls) {
+                const tcStart = Date.now();
+                let result = null;
+                let threw = false;
+                try {
+                    result = await executeTool(fc.name, fc.arguments || {});
+                } catch (toolErr) {
+                    threw = true;
+                    result = { output: { error: toolErr?.message || "Tool execution failed." } };
+                }
+                const durationMs = Math.max(0, Date.now() - tcStart);
+                toolCalls.push(buildPrivacySafeToolCallLog(fc.name, fc.arguments || {}, result, durationMs, threw));
+
+                workingSteps.push({
+                    type: "function_result",
+                    name: fc.name,
+                    call_id: fc.id,
+                    result: [{ type: "text", text: JSON.stringify(result?.output ?? {}) }]
+                });
+            }
+        }
+
+        // Safety synthesis pass if tool rounds hit MAX_TOOL_ROUNDS
+        const { data: finalData, modelUsed: finalModel, fallbackUsed: finalFallback } = await callWithModelFallback({
             apiKey,
             activeModel,
             systemInstruction,
-            tools,
+            tools: [],
             inputSteps: workingSteps,
             onStatus
         });
-        activeModel = modelUsed;
+        activeModel = finalModel;
+        fallbackUsed = fallbackUsed || finalFallback || (finalModel !== initialModel);
+        const finalUsage = extractUsageTokens(finalData);
+        totalInputTokens += finalUsage.input;
+        totalOutputTokens += finalUsage.output;
 
-        const returnedSteps = Array.isArray(data?.steps) ? data.steps : [];
-        // Preserve all returned steps verbatim (including thought + signature)
-        workingSteps.push(...returnedSteps);
-
-        const functionCalls = returnedSteps.filter(s => s && s.type === "function_call");
-        if (functionCalls.length === 0) {
-            const finalText = extractOutputText(returnedSteps).trim();
-            if (!finalText) {
-                throw new Error("Gemini returned an empty response.");
-            }
-            return {
-                text: finalText,
-                modelUsed: activeModel,
-                toolPills
-            };
+        const finalText = extractOutputText(finalData?.steps).trim();
+        if (!finalText) {
+            throw new Error("Gemini finished tool calls without generating a final reply.");
         }
-
-        for (const fc of functionCalls) {
-            const result = await executeTool(fc.name, fc.arguments || {});
-            if (result?.pill) {
-                toolPills.push(result.pill);
-                if (onStatus) {
-                    onStatus({ type: "tool", pill: result.pill });
-                }
-            }
-            workingSteps.push({
-                type: "function_result",
-                name: fc.name,
-                call_id: fc.id,
-                result: [{ type: "text", text: JSON.stringify(result?.output ?? {}) }]
-            });
+        return {
+            text: finalText,
+            modelUsed: finalModel,
+            telemetry: makeTelemetry()
+        };
+    } catch (err) {
+        if (err && typeof err === "object") {
+            err.telemetry = makeTelemetry();
         }
+        throw err;
     }
-
-    // Safety synthesis pass if tool rounds hit MAX_TOOL_ROUNDS
-    const { data: finalData, modelUsed: finalModel } = await callWithModelFallback({
-        apiKey,
-        activeModel,
-        systemInstruction,
-        tools: [],
-        inputSteps: workingSteps,
-        onStatus
-    });
-    const finalText = extractOutputText(finalData?.steps).trim();
-    if (!finalText) {
-        throw new Error("Gemini finished tool calls without generating a final reply.");
-    }
-    return {
-        text: finalText,
-        modelUsed: finalModel,
-        toolPills
-    };
 }

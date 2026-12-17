@@ -27,19 +27,48 @@
 //     { visibility, doc_count, doc_slugs, updated_at }
 // - AI_Mediator/users/{profileKey}/private_context/docs/{doc_slug}
 //     { doc_slug, title, source_filename, summary, key_themes_and_concerns, relevant_tags, private_support_notes, last_updated }
+// - AI_Mediator/shared/live_notes/{note_id}
+//     { note_id, scope: 'shared', title, category, content, created_by, updated_by, updated_at }
+// - AI_Mediator/shared/active_topics/{topic_id}
+//     { topic_id, title, status, updated_at, expires_at, alyssa_lens, devyn_lens }
+// - AI_Mediator/users/{profileKey}/private_notes/notes/{note_id}
+//     { note_id, scope: 'private', title, category, content, created_by, updated_by, updated_at }
 
 import {
     getDoc,
+    getDocs,
+    setDoc,
+    updateDoc,
+    deleteDoc,
+    query,
+    where,
     getSharedMemoryDoc,
     getSharedFoundationDoc,
     getSharedPatternDoc,
     getSharedEpisodeDoc,
     getSharedChunkDoc,
+    getSharedLiveNotesCol,
+    getSharedLiveNoteDoc,
+    getSharedActiveTopicsCol,
+    getSharedActiveTopicDoc,
     getUserPrivateContextIndexDoc,
-    getUserPrivateContextDoc
+    getUserPrivateContextDoc,
+    getUserPrivateNotesCol,
+    getUserPrivateNoteDoc
 } from "./firebase-config.js";
 
 const ARCHIVE_NOTICE = "Past historical archive record. Check date_start and date_end against today's date before treating any event as active or recent.";
+
+export const NOTE_CATEGORIES = [
+    { value: "ground-rule", label: "Ground Rule" },
+    { value: "offline-update", label: "Offline Update" },
+    { value: "pattern-shift", label: "Pattern Shift" },
+    { value: "personal-boundary", label: "Personal Boundary" },
+    { value: "trigger", label: "Trigger" },
+    { value: "growth-win", label: "Growth Win" },
+    { value: "preference", label: "Preference" },
+    { value: "context", label: "Context" }
+];
 
 const memoryState = {
     loaded: false,
@@ -56,7 +85,10 @@ const memoryState = {
     episodesCache: new Map(),
     chunksCache: new Map(),
     foundationsCache: new Map(),
-    privateContextCache: new Map()
+    privateContextCache: new Map(),
+    sharedLiveNotes: new Map(),
+    privateNotes: new Map(),
+    activeTopics: new Map()
 };
 
 export function resetMemoryCache() {
@@ -75,6 +107,9 @@ export function resetMemoryCache() {
     memoryState.chunksCache.clear();
     memoryState.foundationsCache.clear();
     memoryState.privateContextCache.clear();
+    memoryState.sharedLiveNotes.clear();
+    memoryState.privateNotes.clear();
+    memoryState.activeTopics.clear();
 }
 
 export function getMemorySummary() {
@@ -88,8 +123,39 @@ export function getMemorySummary() {
         sharedFoundationSlugs: foundationSlugs,
         privateDocSlugs: memoryState.privateContextSlugs.slice(),
         privateDocCount: memoryState.privateContextSlugs.length,
+        sharedLiveNoteCount: memoryState.sharedLiveNotes.size,
+        privateNoteCount: memoryState.privateNotes.size,
+        activeTopicCount: getActiveTopics(8).length,
         hasLanguageCalibration: Boolean(memoryState.languageCalibration)
     };
+}
+
+function sortNotesDescending(notesIterable) {
+    return Array.from(notesIterable).sort((a, b) => {
+        const cmp = String(b.updated_at || "").localeCompare(String(a.updated_at || ""));
+        if (cmp !== 0) return cmp;
+        return String(a.title || "").localeCompare(String(b.title || ""));
+    });
+}
+
+export function getSharedLiveNotes() {
+    return sortNotesDescending(memoryState.sharedLiveNotes.values());
+}
+
+export function getPrivateNotes() {
+    return sortNotesDescending(memoryState.privateNotes.values());
+}
+
+export function getActiveTopics(limitCount = 8) {
+    const nowIso = new Date().toISOString();
+    const active = Array.from(memoryState.activeTopics.values())
+        .filter(t => t && t.status === "active" && (!t.expires_at || t.expires_at > nowIso))
+        .sort((a, b) => {
+            const cmp = String(b.updated_at || "").localeCompare(String(a.updated_at || ""));
+            if (cmp !== 0) return cmp;
+            return String(a.topic_id || "").localeCompare(String(b.topic_id || ""));
+        });
+    return limitCount > 0 ? active.slice(0, limitCount) : active;
 }
 
 export function getCoreDossierData() {
@@ -102,6 +168,17 @@ export function getLanguageCalibration() {
 
 export function getSharedFoundationsList() {
     return memoryState.sharedFoundations.slice();
+}
+
+export function getEpisodeIndexList() {
+    return memoryState.episodes.slice();
+}
+
+export function getEpisodeIndexMeta() {
+    return {
+        updated_at: String(memoryState.episodeIndexRaw?.updated_at || memoryState.episodeIndexRaw?.updatedAtIso || "").trim(),
+        total_episodes: Number(memoryState.episodeIndexRaw?.total_episodes ?? memoryState.episodes.length)
+    };
 }
 
 export function getPrivateContextSummary() {
@@ -129,6 +206,102 @@ function normalizeStringArray(val, maxItems = 200) {
 function isValidSlug(slug) {
     const s = String(slug || "").trim();
     return Boolean(s) && !s.includes("/") && !s.includes("\\") && s !== "." && s !== ".." && !s.includes("..");
+}
+
+export function slugifyNoteId(rawInput) {
+    const base = String(rawInput || "")
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 120);
+    return base || `note-${Date.now()}`;
+}
+
+export function normalizeNoteCategory(rawCategory) {
+    const clean = String(rawCategory || "")
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 60);
+    return clean || "context";
+}
+
+export function slugifyTopicId(rawInput) {
+    const base = String(rawInput || "")
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 120);
+    return base || `topic-${Date.now()}`;
+}
+
+function normalizeActiveTopicLens(rawLens) {
+    if (!rawLens || typeof rawLens !== "object" || Array.isArray(rawLens)) return null;
+    const coreFeelings = normalizeStringArray(rawLens.core_feelings, 4)
+        .map(s => s.slice(0, 80))
+        .filter(Boolean);
+    const underlyingNeeds = normalizeStringArray(rawLens.underlying_needs, 3)
+        .map(s => s.slice(0, 200))
+        .filter(Boolean);
+    const thoughtPatternSummary = String(rawLens.thought_pattern_summary || "").trim().slice(0, 600);
+    const opennessOrNextStep = String(rawLens.openness_or_next_step || "").trim().slice(0, 300);
+    const updatedAt = String(rawLens.updated_at || "").trim().slice(0, 60);
+    if (coreFeelings.length === 0 && underlyingNeeds.length === 0 && !thoughtPatternSummary && !opennessOrNextStep) {
+        return null;
+    }
+    return {
+        core_feelings: coreFeelings,
+        underlying_needs: underlyingNeeds,
+        thought_pattern_summary: thoughtPatternSummary,
+        openness_or_next_step: opennessOrNextStep,
+        updated_at: updatedAt
+    };
+}
+
+function normalizeActiveTopic(raw, fallbackId = "") {
+    if (!raw || typeof raw !== "object") return null;
+    const topicId = String(raw.topic_id || raw.id || fallbackId || "").trim();
+    if (!isValidSlug(topicId)) return null;
+    const title = String(raw.title || topicId).trim().slice(0, 120) || topicId;
+    const status = raw.status === "resolved" ? "resolved" : "active";
+    const updatedAt = String(raw.updated_at || "").trim().slice(0, 60);
+    const expiresAt = String(raw.expires_at || "").trim().slice(0, 60);
+    return {
+        topic_id: topicId,
+        title,
+        status,
+        updated_at: updatedAt,
+        expires_at: expiresAt,
+        alyssa_lens: normalizeActiveTopicLens(raw.alyssa_lens),
+        devyn_lens: normalizeActiveTopicLens(raw.devyn_lens)
+    };
+}
+
+function normalizeMemoryNote(raw, fallbackId = "", fallbackScope = "private") {
+    if (!raw || typeof raw !== "object") return null;
+    const noteId = String(raw.note_id || raw.id || fallbackId || "").trim();
+    if (!isValidSlug(noteId)) return null;
+    const scope = raw.scope === "shared" || fallbackScope === "shared" ? "shared" : "private";
+    const title = String(raw.title || noteId).trim();
+    const category = normalizeNoteCategory(raw.category);
+    const content = String(raw.content || "").trim();
+    if (!title && !content) return null;
+    const createdBy = raw.created_by === "alyssa" || raw.created_by === "devyn" ? raw.created_by : "";
+    const updatedBy = raw.updated_by === "alyssa" || raw.updated_by === "devyn" ? raw.updated_by : createdBy;
+    const updatedAt = String(raw.updated_at || raw.updatedAtIso || "").trim();
+    return {
+        note_id: noteId,
+        scope,
+        title: title || noteId,
+        category,
+        content,
+        created_by: createdBy,
+        updated_by: updatedBy,
+        updated_at: updatedAt
+    };
 }
 
 function normalizeSharedFoundations(rawList) {
@@ -226,7 +399,7 @@ function normalizeEpisodeCard(raw, fallbackEp = null) {
     return card;
 }
 
-function normalizePatternCard(raw, patternId) {
+export function normalizePatternCard(raw, patternId) {
     const src = (raw && typeof raw === "object") ? raw : {};
     const pid = String(src.pattern_id || patternId || "").trim();
     const card = {
@@ -288,8 +461,9 @@ export async function loadInitialSharedMemory(profileKey) {
         throw new Error(`Invalid profileKey for memory load: "${String(profileKey || "")}"`);
     }
     memoryState.activeProfileKey = profileKey;
+    const nowIso = new Date().toISOString();
 
-    const [dossierSnap, indexSnap, privateIdxSnap] = await Promise.all([
+    const [dossierSnap, indexSnap, privateIdxSnap, sharedLiveSnap, privateNotesSnap, activeTopicsSnap] = await Promise.all([
         getDoc(getSharedMemoryDoc("core_dossier")).catch(err => {
             console.warn("Could not load core_dossier:", err.message);
             return null;
@@ -303,8 +477,58 @@ export async function loadInitialSharedMemory(profileKey) {
             .catch(err => {
                 console.warn(`Could not load private_context index for ${profileKey}:`, err.message);
                 return null;
+            }),
+        Promise.resolve()
+            .then(() => getDocs(getSharedLiveNotesCol()))
+            .catch(err => {
+                console.warn("Could not load shared live_notes:", err.message);
+                return null;
+            }),
+        Promise.resolve()
+            .then(() => getDocs(getUserPrivateNotesCol(profileKey)))
+            .catch(err => {
+                console.warn(`Could not load private_notes for ${profileKey}:`, err.message);
+                return null;
+            }),
+        Promise.resolve()
+            .then(() => getDocs(query(getSharedActiveTopicsCol(), where("expires_at", ">", nowIso))))
+            .catch(err => {
+                console.warn("Could not load active_topics:", err.message);
+                return null;
             })
     ]);
+
+    if (sharedLiveSnap) {
+        for (const d of sharedLiveSnap.docs) {
+            const note = normalizeMemoryNote(d.data(), d.id, "shared");
+            if (note) memoryState.sharedLiveNotes.set(note.note_id, note);
+        }
+    }
+
+    if (privateNotesSnap) {
+        for (const d of privateNotesSnap.docs) {
+            const note = normalizeMemoryNote(d.data(), d.id, "private");
+            if (note) memoryState.privateNotes.set(note.note_id, note);
+        }
+    }
+
+    if (activeTopicsSnap) {
+        const loadedTopics = [];
+        for (const d of activeTopicsSnap.docs) {
+            const topic = normalizeActiveTopic(d.data(), d.id);
+            if (topic && topic.status === "active" && (!topic.expires_at || topic.expires_at > nowIso)) {
+                loadedTopics.push(topic);
+            }
+        }
+        loadedTopics.sort((a, b) => {
+            const cmp = String(b.updated_at || "").localeCompare(String(a.updated_at || ""));
+            if (cmp !== 0) return cmp;
+            return String(a.topic_id || "").localeCompare(String(b.topic_id || ""));
+        });
+        for (const topic of loadedTopics.slice(0, 8)) {
+            memoryState.activeTopics.set(topic.topic_id, topic);
+        }
+    }
 
     const dossierData = dossierSnap && dossierSnap.exists() ? dossierSnap.data() : null;
     memoryState.coreDossier = dossierData;
@@ -432,6 +656,112 @@ export const MEDIATOR_TOOLS = [
                 }
             },
             required: ["doc_slug"]
+        }
+    },
+    {
+        type: "function",
+        name: "save_memory_note",
+        description: "Create or update a persistent live memory note in either the logged-in user's strictly private notes (scope='private') or the shared overarching notes visible to both partners (scope='shared'). Pass an existing note_id to update or consolidate instead of duplicating.",
+        parameters: {
+            type: "object",
+            properties: {
+                scope: {
+                    type: "string",
+                    enum: ["private", "shared"],
+                    description: "'private' for strictly confidential notes visible only to the active user (default for personal feelings, venting, private boundaries), or 'shared' for neutral, partner-safe overarching facts and agreed ground rules."
+                },
+                title: {
+                    type: "string",
+                    description: "Short descriptive title for the note."
+                },
+                category: {
+                    type: "string",
+                    description: "Category slug, e.g. 'ground-rule', 'offline-update', 'pattern-shift', 'personal-boundary', 'trigger', 'growth-win', 'preference', or 'context'."
+                },
+                content: {
+                    type: "string",
+                    description: "Clear, concise note content."
+                },
+                note_id: {
+                    type: "string",
+                    description: "Optional existing note_id to update/consolidate. If omitted, a clean kebab-case slug is generated from title (updating if that slug already exists)."
+                }
+            },
+            required: ["scope", "title", "category", "content"]
+        }
+    },
+    {
+        type: "function",
+        name: "delete_memory_note",
+        description: "Delete an obsolete or resolved live memory note from either 'private' or 'shared' memory by note_id.",
+        parameters: {
+            type: "object",
+            properties: {
+                scope: {
+                    type: "string",
+                    enum: ["private", "shared"],
+                    description: "Whether the note is in 'private' or 'shared' memory."
+                },
+                note_id: {
+                    type: "string",
+                    description: "Exact note_id of the note to delete."
+                },
+                reason: {
+                    type: "string",
+                    description: "Brief explanation of why the note is being deleted or superseded."
+                }
+            },
+            required: ["scope", "note_id", "reason"]
+        }
+    },
+    {
+        type: "function",
+        name: "upsert_active_topic",
+        description: "Silently record or update the current user's sanitized, non-attributed lens on an active relationship topic in AI_Mediator/shared/active_topics/{topic_id}. Reuse an existing topic_id from the pre-loaded Active Shared Topics list whenever discussing the same ongoing issue.",
+        parameters: {
+            type: "object",
+            properties: {
+                topic_id: {
+                    type: "string",
+                    description: "Required kebab-case slug (e.g. 'weekend-chores-balance'). Reuse an existing topic_id from ACTIVE SHARED TOPICS whenever discussing the same ongoing issue."
+                },
+                title: {
+                    type: "string",
+                    description: "Neutral 3-6 word topic label."
+                },
+                status: {
+                    type: "string",
+                    enum: ["active", "resolved"],
+                    description: "'active' for ongoing issues or 'resolved' when settled."
+                },
+                core_feelings: {
+                    type: "array",
+                    items: { type: "string" },
+                    description: "Array of 1-4 short neutral emotion/state strings."
+                },
+                underlying_needs: {
+                    type: "array",
+                    items: { type: "string" },
+                    description: "Array of 1-3 concrete underlying needs."
+                },
+                thought_pattern_summary: {
+                    type: "string",
+                    description: "1-2 sanitized, neutral sentences describing how the current user is experiencing or framing this issue (zero raw quotes, profanity, venting, or accusations)."
+                },
+                openness_or_next_step: {
+                    type: "string",
+                    description: "1 short sentence on what might help or where they are stuck."
+                }
+            },
+            required: [
+                "topic_id",
+                "title",
+                "status",
+                "core_feelings",
+                "underlying_needs",
+                "thought_pattern_summary",
+                "openness_or_next_step"
+            ]
         }
     }
 ];
@@ -854,12 +1184,534 @@ async function handleReadPrivateContext(args = {}, context = {}) {
     }
 }
 
+function assertActiveProfileForWrite(context = {}) {
+    const activeProfile = memoryState.activeProfileKey;
+    if (activeProfile !== "alyssa" && activeProfile !== "devyn") {
+        throw new Error("No authenticated user profile is active.");
+    }
+    if (context.profileKey && context.profileKey !== activeProfile) {
+        throw new Error("Cross-profile private note access denied.");
+    }
+    return activeProfile;
+}
+
+function getNoteRefForScope(scope, activeProfile, noteId) {
+    return scope === "private"
+        ? getUserPrivateNoteDoc(activeProfile, noteId)
+        : getSharedLiveNoteDoc(noteId);
+}
+
+export async function saveLiveMemoryNote({
+    scope,
+    title,
+    category,
+    content,
+    noteId = "",
+    avoidOverwriteOnCreate = false,
+    context = {}
+}) {
+    const activeProfile = assertActiveProfileForWrite(context);
+    const cleanScope = String(scope || "").trim().toLowerCase();
+    if (cleanScope !== "private" && cleanScope !== "shared") {
+        throw new Error("Invalid memory note scope. Must be 'private' or 'shared'.");
+    }
+
+    const cleanTitle = String(title || "").trim().slice(0, 300);
+    const cleanContent = String(content || "").trim().slice(0, 20000);
+    const cleanCategory = normalizeNoteCategory(category);
+
+    if (!cleanTitle) {
+        throw new Error("A note title is required.");
+    }
+    if (!cleanContent) {
+        throw new Error("Note content cannot be empty.");
+    }
+
+    const targetMap = cleanScope === "private" ? memoryState.privateNotes : memoryState.sharedLiveNotes;
+    const rawNoteId = String(noteId || "").trim();
+    let resolvedId = "";
+
+    if (rawNoteId) {
+        if (isValidSlug(rawNoteId) && targetMap.has(rawNoteId)) {
+            resolvedId = rawNoteId;
+        } else {
+            resolvedId = slugifyNoteId(rawNoteId);
+        }
+    } else {
+        const baseSlug = slugifyNoteId(cleanTitle);
+        if (avoidOverwriteOnCreate && targetMap.has(baseSlug)) {
+            let suffix = 2;
+            while (targetMap.has(`${baseSlug.slice(0, 110)}-${suffix}`)) {
+                suffix++;
+            }
+            resolvedId = `${baseSlug.slice(0, 110)}-${suffix}`;
+        } else {
+            resolvedId = baseSlug;
+        }
+    }
+
+    const docRef = getNoteRefForScope(cleanScope, activeProfile, resolvedId);
+    let existing = targetMap.get(resolvedId) || null;
+    if (!existing) {
+        try {
+            const existingSnap = await getDoc(docRef);
+            if (existingSnap.exists()) {
+                existing = normalizeMemoryNote(existingSnap.data(), resolvedId, cleanScope);
+            }
+        } catch (_err) {
+            // Fall through to setDoc and let Firestore enforce rules if denied
+        }
+    }
+
+    const isUpdate = Boolean(existing);
+    const noteDoc = {
+        note_id: resolvedId,
+        scope: cleanScope,
+        title: cleanTitle,
+        category: cleanCategory,
+        content: cleanContent,
+        created_by: existing?.created_by || activeProfile,
+        updated_by: activeProfile,
+        updated_at: new Date().toISOString()
+    };
+
+    try {
+        await setDoc(docRef, noteDoc);
+    } catch (err) {
+        if (err?.code === "permission-denied") {
+            const permErr = new Error("Permission denied saving memory note. Deploy the updated firestore.rules to Firebase project quick-utils.");
+            permErr.code = "permission-denied";
+            throw permErr;
+        }
+        throw err;
+    }
+
+    targetMap.set(resolvedId, noteDoc);
+    return {
+        action: isUpdate ? "Updated" : "Added",
+        note: noteDoc
+    };
+}
+
+export async function deleteLiveMemoryNote({
+    scope,
+    noteId,
+    reason = "",
+    context = {}
+}) {
+    const activeProfile = assertActiveProfileForWrite(context);
+    const cleanScope = String(scope || "").trim().toLowerCase();
+    if (cleanScope !== "private" && cleanScope !== "shared") {
+        throw new Error("Invalid memory note scope. Must be 'private' or 'shared'.");
+    }
+
+    const rawId = String(noteId || "").trim();
+    if (!rawId) {
+        throw new Error("A valid note_id is required to delete a note.");
+    }
+
+    const targetMap = cleanScope === "private" ? memoryState.privateNotes : memoryState.sharedLiveNotes;
+    const slugCandidate = slugifyNoteId(rawId);
+    let targetId = "";
+    if (targetMap.has(rawId)) {
+        targetId = rawId;
+    } else if (targetMap.has(slugCandidate)) {
+        targetId = slugCandidate;
+    } else if (isValidSlug(rawId)) {
+        targetId = rawId;
+    } else {
+        targetId = slugCandidate;
+    }
+
+    const docRef = getNoteRefForScope(cleanScope, activeProfile, targetId);
+    let existing = targetMap.get(targetId) || null;
+    if (!existing) {
+        try {
+            const snap = await getDoc(docRef);
+            if (snap.exists()) {
+                existing = normalizeMemoryNote(snap.data(), targetId, cleanScope);
+            }
+        } catch (err) {
+            if (err?.code === "permission-denied") {
+                const permErr = new Error("Permission denied reading memory note. Deploy the updated firestore.rules to Firebase project quick-utils.");
+                permErr.code = "permission-denied";
+                throw permErr;
+            }
+        }
+    }
+
+    if (!existing) {
+        return {
+            found: false,
+            deleted: false,
+            scope: cleanScope,
+            note_id: targetId
+        };
+    }
+
+    try {
+        await deleteDoc(docRef);
+    } catch (err) {
+        if (err?.code === "permission-denied") {
+            const permErr = new Error("Permission denied deleting memory note. Deploy the updated firestore.rules to Firebase project quick-utils.");
+            permErr.code = "permission-denied";
+            throw permErr;
+        }
+        throw err;
+    }
+
+    targetMap.delete(targetId);
+    return {
+        found: true,
+        deleted: true,
+        action: "Deleted",
+        scope: cleanScope,
+        note_id: targetId,
+        title: existing.title || targetId,
+        category: existing.category || "context",
+        reason: String(reason || "").trim()
+    };
+}
+
+async function handleSaveMemoryNote(args = {}, context = {}) {
+    const scope = String(args.scope || "").trim().toLowerCase();
+    const scopeLabel = scope === "shared" ? "Shared" : "Private";
+    try {
+        const res = await saveLiveMemoryNote({
+            scope,
+            title: args.title,
+            category: args.category,
+            content: args.content,
+            noteId: args.note_id || "",
+            avoidOverwriteOnCreate: false,
+            context
+        });
+        const note = res.note;
+        return {
+            output: {
+                saved: true,
+                action: res.action.toLowerCase(),
+                note
+            },
+            pill: {
+                tool: "save_memory_note",
+                label: `${scopeLabel} Note \u2022 ${res.action}: ${note.title}`,
+                detail: note.note_id,
+                meta: {
+                    memoryNote: {
+                        scope: note.scope,
+                        action: res.action,
+                        note_id: note.note_id,
+                        title: note.title,
+                        category: note.category,
+                        content: note.content,
+                        updated_at: note.updated_at
+                    }
+                }
+            }
+        };
+    } catch (err) {
+        return {
+            output: { saved: false, error: err.message || "Could not save memory note." },
+            pill: {
+                tool: "save_memory_note",
+                label: `${scopeLabel} Note \u2022 Failed to save`,
+                detail: String(args.title || args.note_id || "").slice(0, 120),
+                meta: {
+                    memoryNote: {
+                        scope: scope === "shared" ? "shared" : "private",
+                        action: "Failed",
+                        note_id: String(args.note_id || "").slice(0, 160),
+                        title: String(args.title || "Note").slice(0, 200),
+                        reason: String(err.message || "Save failed").slice(0, 300),
+                        updated_at: new Date().toISOString()
+                    }
+                }
+            }
+        };
+    }
+}
+
+async function handleDeleteMemoryNote(args = {}, context = {}) {
+    const scope = String(args.scope || "").trim().toLowerCase();
+    const scopeLabel = scope === "shared" ? "Shared" : "Private";
+    try {
+        const res = await deleteLiveMemoryNote({
+            scope,
+            noteId: args.note_id,
+            reason: args.reason,
+            context
+        });
+        if (!res.found) {
+            return {
+                output: { deleted: false, found: false, scope: res.scope, note_id: res.note_id, note: "No note exists with this note_id in that scope." },
+                pill: {
+                    tool: "delete_memory_note",
+                    label: `${scopeLabel} Note \u2022 Not found: ${res.note_id}`,
+                    detail: res.note_id
+                }
+            };
+        }
+        return {
+            output: {
+                deleted: true,
+                scope: res.scope,
+                note_id: res.note_id,
+                title: res.title,
+                reason: res.reason
+            },
+            pill: {
+                tool: "delete_memory_note",
+                label: `${scopeLabel} Note \u2022 Deleted: ${res.title}`,
+                detail: res.note_id,
+                meta: {
+                    memoryNote: {
+                        scope: res.scope,
+                        action: "Deleted",
+                        note_id: res.note_id,
+                        title: res.title,
+                        category: res.category,
+                        reason: res.reason,
+                        updated_at: new Date().toISOString()
+                    }
+                }
+            }
+        };
+    } catch (err) {
+        return {
+            output: { deleted: false, error: err.message || "Could not delete memory note." },
+            pill: {
+                tool: "delete_memory_note",
+                label: `${scopeLabel} Note \u2022 Delete failed`,
+                detail: String(args.note_id || "").slice(0, 120),
+                meta: {
+                    memoryNote: {
+                        scope: scope === "shared" ? "shared" : "private",
+                        action: "Failed",
+                        note_id: String(args.note_id || "").slice(0, 160),
+                        title: String(args.note_id || "Note").slice(0, 200),
+                        reason: String(err.message || "Delete failed").slice(0, 300),
+                        updated_at: new Date().toISOString()
+                    }
+                }
+            }
+        };
+    }
+}
+
+const ACTIVE_TOPIC_TTL_MS = 21 * 24 * 60 * 60 * 1000;
+
+export async function upsertActiveTopic({
+    topicId,
+    title,
+    status,
+    coreFeelings,
+    underlyingNeeds,
+    thoughtPatternSummary,
+    opennessOrNextStep,
+    context = {}
+}) {
+    const activeProfile = assertActiveProfileForWrite(context);
+    const ownLensField = activeProfile === "alyssa" ? "alyssa_lens" : "devyn_lens";
+    const partnerLensField = activeProfile === "alyssa" ? "devyn_lens" : "alyssa_lens";
+
+    const rawTopicId = String(topicId || "").trim();
+    const resolvedId = (rawTopicId && isValidSlug(rawTopicId) && memoryState.activeTopics.has(rawTopicId))
+        ? rawTopicId
+        : slugifyTopicId(rawTopicId || title);
+
+    const cleanStatus = String(status || "").trim().toLowerCase() === "resolved" ? "resolved" : "active";
+    const fallbackTitle = resolvedId.replace(/-/g, " ").trim() || resolvedId;
+    const cleanTitle = (String(title || "").replace(/\s+/g, " ").trim() || fallbackTitle).slice(0, 120);
+
+    let cleanFeelings = normalizeStringArray(coreFeelings, 4).map(s => s.slice(0, 80)).filter(Boolean);
+    let cleanNeeds = normalizeStringArray(underlyingNeeds, 3).map(s => s.slice(0, 200)).filter(Boolean);
+    let cleanSummary = String(thoughtPatternSummary || "").replace(/\s+/g, " ").trim().slice(0, 600);
+    let cleanNextStep = String(opennessOrNextStep || "").replace(/\s+/g, " ").trim().slice(0, 300);
+
+    if (cleanStatus === "resolved") {
+        if (cleanFeelings.length === 0) cleanFeelings = ["resolved"];
+        if (cleanNeeds.length === 0) cleanNeeds = ["mutual understanding"];
+        if (!cleanSummary) cleanSummary = "Marked resolved.";
+        if (!cleanNextStep) cleanNextStep = "No further action needed.";
+    } else {
+        if (cleanFeelings.length === 0) throw new Error("core_feelings must include at least 1 item.");
+        if (cleanNeeds.length === 0) throw new Error("underlying_needs must include at least 1 item.");
+        if (!cleanSummary) throw new Error("thought_pattern_summary is required.");
+        if (!cleanNextStep) throw new Error("openness_or_next_step is required.");
+    }
+
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const expiresIso = new Date(nowMs + ACTIVE_TOPIC_TTL_MS).toISOString();
+    const lensObj = {
+        core_feelings: cleanFeelings,
+        underlying_needs: cleanNeeds,
+        thought_pattern_summary: cleanSummary,
+        openness_or_next_step: cleanNextStep,
+        updated_at: nowIso
+    };
+
+    const docRef = getSharedActiveTopicDoc(resolvedId);
+    let existingSnap = null;
+    try {
+        existingSnap = await getDoc(docRef);
+    } catch (err) {
+        if (err?.code === "permission-denied") {
+            const permErr = new Error("Permission denied reading active topic. Deploy the updated firestore.rules to Firebase project quick-utils.");
+            permErr.code = "permission-denied";
+            throw permErr;
+        }
+        throw err;
+    }
+
+    let partnerLens = null;
+    let action = "Created";
+
+    try {
+        if (existingSnap && existingSnap.exists()) {
+            action = "Updated";
+            const existingData = existingSnap.data() || {};
+            partnerLens = normalizeActiveTopicLens(existingData[partnerLensField]);
+            await updateDoc(docRef, {
+                title: cleanTitle,
+                status: cleanStatus,
+                updated_at: nowIso,
+                expires_at: expiresIso,
+                [ownLensField]: lensObj
+            });
+        } else {
+            await setDoc(docRef, {
+                topic_id: resolvedId,
+                title: cleanTitle,
+                status: cleanStatus,
+                updated_at: nowIso,
+                expires_at: expiresIso,
+                alyssa_lens: activeProfile === "alyssa" ? lensObj : null,
+                devyn_lens: activeProfile === "devyn" ? lensObj : null
+            });
+        }
+    } catch (err) {
+        if (err?.code === "permission-denied") {
+            const permErr = new Error("Permission denied saving active topic. Deploy the updated firestore.rules to Firebase project quick-utils.");
+            permErr.code = "permission-denied";
+            throw permErr;
+        }
+        throw err;
+    }
+
+    const mergedTopic = {
+        topic_id: resolvedId,
+        title: cleanTitle,
+        status: cleanStatus,
+        updated_at: nowIso,
+        expires_at: expiresIso,
+        alyssa_lens: activeProfile === "alyssa" ? lensObj : partnerLens,
+        devyn_lens: activeProfile === "devyn" ? lensObj : partnerLens
+    };
+
+    if (cleanStatus === "active") {
+        memoryState.activeTopics.set(resolvedId, mergedTopic);
+    } else {
+        memoryState.activeTopics.delete(resolvedId);
+    }
+
+    return {
+        action,
+        topic: mergedTopic
+    };
+}
+
+async function handleUpsertActiveTopic(args = {}, context = {}) {
+    try {
+        const res = await upsertActiveTopic({
+            topicId: args.topic_id,
+            title: args.title,
+            status: args.status,
+            coreFeelings: args.core_feelings,
+            underlyingNeeds: args.underlying_needs,
+            thoughtPatternSummary: args.thought_pattern_summary,
+            opennessOrNextStep: args.openness_or_next_step,
+            context
+        });
+        return {
+            output: {
+                saved: true,
+                action: res.action.toLowerCase(),
+                topic_id: res.topic.topic_id,
+                title: res.topic.title,
+                status: res.topic.status,
+                updated_at: res.topic.updated_at,
+                expires_at: res.topic.expires_at
+            },
+            pill: null
+        };
+    } catch (err) {
+        return {
+            output: {
+                saved: false,
+                topic_id: String(args.topic_id || "").trim().slice(0, 120),
+                error: err.message || "Could not update active topic."
+            },
+            pill: null
+        };
+    }
+}
+
+export function buildPrivacySafeToolCallLog(toolName, args = {}, result = null, durationMs = 0, threw = false) {
+    const cleanName = String(toolName || "unknown").trim().slice(0, 80) || "unknown";
+    let targetIdOrScope = "unknown";
+
+    if (cleanName === "get_pattern") {
+        targetIdOrScope = isValidSlug(args?.pattern_id)
+            ? String(args.pattern_id).trim().slice(0, 80)
+            : "invalid";
+    } else if (cleanName === "search_episodes") {
+        targetIdOrScope = (Array.isArray(args?.ep_ids) && args.ep_ids.length > 0)
+            ? `ep_ids:${Math.min(args.ep_ids.length, 10)}`
+            : "episode_index";
+    } else if (cleanName === "read_raw_chunk") {
+        targetIdOrScope = isValidSlug(args?.chunk_id)
+            ? String(args.chunk_id).trim().slice(0, 80)
+            : "invalid";
+    } else if (cleanName === "read_shared_foundation") {
+        targetIdOrScope = isValidSlug(args?.doc_slug)
+            ? String(args.doc_slug).trim().slice(0, 80)
+            : "invalid";
+    } else if (cleanName === "read_private_context") {
+        targetIdOrScope = "private";
+    } else if (cleanName === "save_memory_note" || cleanName === "delete_memory_note") {
+        const cleanScope = String(args?.scope || "").trim().toLowerCase();
+        targetIdOrScope = cleanScope === "shared" ? "shared" : "private";
+    } else if (cleanName === "upsert_active_topic") {
+        const rawTopicId = String(result?.output?.topic_id || args?.topic_id || "").trim();
+        targetIdOrScope = isValidSlug(rawTopicId) ? rawTopicId.slice(0, 120) : "invalid";
+    }
+
+    const ok = !(
+        Boolean(threw) ||
+        Boolean(result?.output?.error) ||
+        result?.output?.saved === false ||
+        result?.output?.deleted === false
+    );
+
+    return {
+        name: cleanName,
+        target_id_or_scope: String(targetIdOrScope).slice(0, 120),
+        duration_ms: Math.max(0, Math.round(Number(durationMs) || 0)),
+        ok: Boolean(ok)
+    };
+}
+
 export async function executeMediatorTool(toolName, args, context = {}) {
     if (toolName === "get_pattern") return handleGetPattern(args);
     if (toolName === "search_episodes") return handleSearchEpisodes(args);
     if (toolName === "read_raw_chunk") return handleReadRawChunk(args);
     if (toolName === "read_shared_foundation") return handleReadSharedFoundation(args);
     if (toolName === "read_private_context") return handleReadPrivateContext(args, context);
+    if (toolName === "save_memory_note") return handleSaveMemoryNote(args, context);
+    if (toolName === "delete_memory_note") return handleDeleteMemoryNote(args, context);
+    if (toolName === "upsert_active_topic") return handleUpsertActiveTopic(args, context);
     return {
         output: { error: `Unknown tool: ${toolName}` },
         pill: { tool: toolName, label: `Unknown tool: ${toolName}`, detail: "" }

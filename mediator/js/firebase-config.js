@@ -12,6 +12,7 @@ import {
     writeBatch,
     onSnapshot,
     query,
+    where,
     orderBy,
     limit,
     serverTimestamp
@@ -88,8 +89,24 @@ export function getSharedFoundationDoc(docSlug) {
     return doc(db, "AI_Mediator", "shared", "foundations", sanitizeSingleSegmentId(docSlug, "doc_slug"));
 }
 
+export function getSharedFoundationsCol() {
+    return collection(db, "AI_Mediator", "shared", "foundations");
+}
+
 export function getSharedPatternDoc(patternId) {
     return doc(db, "AI_Mediator", "shared", "patterns", sanitizeSingleSegmentId(patternId, "pattern_id"));
+}
+
+export function getSharedPatternsCol() {
+    return collection(db, "AI_Mediator", "shared", "patterns");
+}
+
+export function getDiagnosticsToolLogsCol() {
+    return collection(db, "AI_Mediator", "diagnostics", "tool_logs");
+}
+
+export function getDiagnosticsToolLogDoc(logId) {
+    return doc(db, "AI_Mediator", "diagnostics", "tool_logs", sanitizeSingleSegmentId(logId, "log_id"));
 }
 
 export function getSharedEpisodeDoc(epId) {
@@ -98,6 +115,22 @@ export function getSharedEpisodeDoc(epId) {
 
 export function getSharedChunkDoc(chunkId) {
     return doc(db, "AI_Mediator", "shared", "raw_chunks", sanitizeSingleSegmentId(chunkId, "chunk_id"));
+}
+
+export function getSharedLiveNotesCol() {
+    return collection(db, "AI_Mediator", "shared", "live_notes");
+}
+
+export function getSharedLiveNoteDoc(noteId) {
+    return doc(db, "AI_Mediator", "shared", "live_notes", sanitizeSingleSegmentId(noteId, "note_id"));
+}
+
+export function getSharedActiveTopicsCol() {
+    return collection(db, "AI_Mediator", "shared", "active_topics");
+}
+
+export function getSharedActiveTopicDoc(topicId) {
+    return doc(db, "AI_Mediator", "shared", "active_topics", sanitizeSingleSegmentId(topicId, "topic_id"));
 }
 
 export function getUserProfileDoc(profileKey) {
@@ -112,6 +145,16 @@ export function getUserPrivateContextIndexDoc(profileKey) {
 export function getUserPrivateContextDoc(profileKey, docSlug) {
     const safeKey = assertActiveProfileKey(profileKey);
     return doc(db, "AI_Mediator", "users", safeKey, "private_context", "docs", sanitizeSingleSegmentId(docSlug, "doc_slug"));
+}
+
+export function getUserPrivateNotesCol(profileKey) {
+    const safeKey = assertActiveProfileKey(profileKey);
+    return collection(db, "AI_Mediator", "users", safeKey, "private_notes", "notes");
+}
+
+export function getUserPrivateNoteDoc(profileKey, noteId) {
+    const safeKey = assertActiveProfileKey(profileKey);
+    return doc(db, "AI_Mediator", "users", safeKey, "private_notes", "notes", sanitizeSingleSegmentId(noteId, "note_id"));
 }
 
 export function getUserSessionsCol(profileKey) {
@@ -150,6 +193,7 @@ export {
     writeBatch,
     onSnapshot,
     query,
+    where,
     orderBy,
     limit,
     serverTimestamp,

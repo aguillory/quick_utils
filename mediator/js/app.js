@@ -8,6 +8,7 @@ import {
     getUserSessionDoc,
     getSessionMessagesCol,
     getSessionMessageDoc,
+    getDiagnosticsToolLogDoc,
     getDoc,
     getDocs,
     setDoc,
@@ -37,6 +38,9 @@ import {
     getMemorySummary,
     getCoreDossierData,
     getPrivateContextSummary,
+    getSharedLiveNotes,
+    getPrivateNotes,
+    getActiveTopics,
     MEDIATOR_TOOLS,
     executeMediatorTool
 } from "./memory.js";
@@ -77,7 +81,7 @@ function cacheElements() {
         "active-chat-title", "model-status-text", "api-key-warning",
         "api-key-warning-text", "btn-banner-paste-key",
         "chat-scroll", "welcome-state", "welcome-heading", "messages-list",
-        "live-thinking", "live-thinking-text", "live-tool-pills",
+        "live-thinking", "live-thinking-text",
         "chat-form", "chat-input", "btn-send",
         "modal-password", "form-change-password", "pw-current", "pw-new", "pw-confirm", "pw-status",
         "modal-api-secrets", "form-api-secrets", "secret-gemini-key", "secret-default-model",
@@ -322,260 +326,6 @@ function startNewChat() {
     els["chat-input"].focus();
 }
 
-function getToolIconClass(toolName) {
-    if (toolName === "read_private_context") return "fas fa-lock text-teal-500";
-    if (toolName === "read_shared_foundation") return "fas fa-book-open text-amber-500";
-    if (toolName === "read_raw_chunk") return "fas fa-scroll text-slate-500";
-    if (toolName === "get_pattern") return "fas fa-diagram-project text-indigo-500";
-    if (toolName === "search_episodes") return "fas fa-clock-rotate-left text-indigo-500";
-    return "fas fa-database text-indigo-500";
-}
-
-function sanitizePillMetaForStorage(meta) {
-    if (!meta || typeof meta !== "object") return null;
-    const clean = {};
-
-    if (Array.isArray(meta.episodes)) {
-        clean.episodes = meta.episodes.slice(0, 4).map(ep => ({
-            ep_id: String(ep?.ep_id || "").slice(0, 120),
-            title: String(ep?.title || "").slice(0, 200),
-            date_start: String(ep?.date_start || "").slice(0, 20),
-            date_end: String(ep?.date_end || "").slice(0, 20),
-            thread_type: String(ep?.thread_type || "").slice(0, 40),
-            thread_name: String(ep?.thread_name || "").slice(0, 120),
-            significance: Number.isFinite(Number(ep?.significance)) ? Number(ep.significance) : null,
-            who_initiated: String(ep?.who_initiated || "").slice(0, 40),
-            patterns_observed: Array.isArray(ep?.patterns_observed)
-                ? ep.patterns_observed.slice(0, 8).map(s => String(s || "").slice(0, 120)).filter(Boolean)
-                : [],
-            devyn_language_vs_intent: String(ep?.devyn_language_vs_intent || "").slice(0, 400),
-            key_quotes: Array.isArray(ep?.key_quotes)
-                ? ep.key_quotes.slice(0, 3).map(s => String(s || "").slice(0, 240)).filter(Boolean)
-                : [],
-            source_session_ids: Array.isArray(ep?.source_session_ids)
-                ? ep.source_session_ids.slice(0, 10).map(s => String(s || "").slice(0, 100)).filter(Boolean)
-                : []
-        }));
-    }
-
-    if (meta.pattern && typeof meta.pattern === "object") {
-        const pt = meta.pattern;
-        clean.pattern = {
-            pattern_id: String(pt.pattern_id || "").slice(0, 120),
-            title: String(pt.title || "").slice(0, 200),
-            last_updated: String(pt.last_updated || "").slice(0, 30),
-            historical_baseline: String(pt.historical_baseline || "").slice(0, 600),
-            recent_progress_and_strengths: String(pt.recent_progress_and_strengths || "").slice(0, 600),
-            recurring_triggers: Array.isArray(pt.recurring_triggers)
-                ? pt.recurring_triggers.slice(0, 6).map(s => String(s || "").slice(0, 180)).filter(Boolean)
-                : [],
-            helpful_interventions: Array.isArray(pt.helpful_interventions)
-                ? pt.helpful_interventions.slice(0, 6).map(s => String(s || "").slice(0, 180)).filter(Boolean)
-                : [],
-            ref_episode_ids: Array.isArray(pt.ref_episode_ids)
-                ? pt.ref_episode_ids.slice(0, 12).map(s => String(s || "").slice(0, 120)).filter(Boolean)
-                : []
-        };
-    }
-
-    if (meta.chunk && typeof meta.chunk === "object") {
-        clean.chunk = {
-            chunk_id: String(meta.chunk.chunk_id || "").slice(0, 140),
-            ep_id: String(meta.chunk.ep_id || "").slice(0, 120),
-            date_start: String(meta.chunk.date_start || "").slice(0, 30),
-            date_end: String(meta.chunk.date_end || "").slice(0, 30),
-            thread_name: String(meta.chunk.thread_name || "").slice(0, 120),
-            thread_type: String(meta.chunk.thread_type || "").slice(0, 40),
-            platform: String(meta.chunk.platform || "").slice(0, 40),
-            message_count: Number(meta.chunk.message_count || 0)
-        };
-    }
-
-    if (meta.doc_slug) clean.doc_slug = String(meta.doc_slug).slice(0, 160);
-    if (meta.title) clean.title = String(meta.title).slice(0, 180);
-    if (meta.last_updated) clean.last_updated = String(meta.last_updated).slice(0, 30);
-    if (Array.isArray(meta.relevant_tags)) {
-        clean.relevant_tags = meta.relevant_tags.slice(0, 12).map(s => String(s || "").slice(0, 80)).filter(Boolean);
-    }
-    if (Array.isArray(meta.relevant_themes)) {
-        clean.relevant_themes = meta.relevant_themes.slice(0, 12).map(s => String(s || "").slice(0, 80)).filter(Boolean);
-    }
-
-    return Object.keys(clean).length > 0 ? clean : null;
-}
-
-function sanitizePillForStorage(p) {
-    const out = {
-        tool: String(p?.tool || "").slice(0, 60),
-        label: String(p?.label || "").slice(0, 200),
-        detail: String(p?.detail || "").slice(0, 200)
-    };
-    const cleanMeta = sanitizePillMetaForStorage(p?.meta);
-    if (cleanMeta) out.meta = cleanMeta;
-    return out;
-}
-
-function renderEpisodeForensicCardHtml(ep) {
-    if (!ep || typeof ep !== "object") return "";
-    const dateStart = String(ep.date_start || "").trim();
-    const dateEnd = String(ep.date_end || "").trim();
-    const dateText = (dateStart && dateEnd && dateStart !== dateEnd)
-        ? `${dateStart} to ${dateEnd}`
-        : (dateStart || dateEnd || "Undated archive");
-
-    const titleText = escapeHtml(ep.title || ep.ep_id || "Archived episode");
-    const threadLabel = ep.thread_name || ep.thread_type || "";
-    const threadBadgeHtml = threadLabel
-        ? `<span class="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-200/70 dark:bg-slate-700/70 text-[10px] font-semibold text-slate-600 dark:text-slate-300">${escapeHtml(threadLabel)}</span>`
-        : "";
-    const initBadgeHtml = ep.who_initiated
-        ? `<span class="inline-flex items-center px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/70 text-[10px] font-semibold text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/70">Initiated: ${escapeHtml(ep.who_initiated)}</span>`
-        : "";
-
-    let patternsHtml = "";
-    if (Array.isArray(ep.patterns_observed) && ep.patterns_observed.length > 0) {
-        const patternTags = ep.patterns_observed
-            .map(pat => `<span class="inline-block px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200 border border-amber-200/70 dark:border-amber-800/70 text-[10px]">${escapeHtml(pat)}</span>`)
-            .join(" ");
-        patternsHtml = `<div class="flex flex-wrap items-center gap-1 mt-1.5"><span class="text-[10px] font-semibold uppercase tracking-wide text-slate-400 mr-0.5">Patterns:</span>${patternTags}</div>`;
-    }
-
-    const langIntentHtml = ep.devyn_language_vs_intent
-        ? `<div class="mt-1.5 text-[11px] text-slate-600 dark:text-slate-300 leading-snug"><span class="font-semibold text-slate-700 dark:text-slate-200">Language vs. intent:</span> ${escapeHtml(ep.devyn_language_vs_intent)}</div>`
-        : "";
-
-    let quotesHtml = "";
-    if (Array.isArray(ep.key_quotes) && ep.key_quotes.length > 0) {
-        const quoteItems = ep.key_quotes
-            .slice(0, 3)
-            .map(q => `<li class="italic text-[11px] text-slate-600 dark:text-slate-300 break-words">&ldquo;${escapeHtml(q)}&rdquo;</li>`)
-            .join("");
-        quotesHtml = `<ul class="mt-1.5 pl-3 border-l-2 border-indigo-300 dark:border-indigo-700 space-y-0.5">${quoteItems}</ul>`;
-    }
-
-    const sessionsHtml = (Array.isArray(ep.source_session_ids) && ep.source_session_ids.length > 0)
-        ? `<div class="mt-1.5 text-[10px] text-slate-400 dark:text-slate-500 break-all">Sessions: ${escapeHtml(ep.source_session_ids.join(", "))}</div>`
-        : "";
-
-    return (
-        `<div class="forensic-card rounded-lg bg-white/80 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-700/80 p-2.5 space-y-1 min-w-0">` +
-            `<div class="flex flex-wrap items-center justify-between gap-1.5">` +
-                `<span class="text-[11px] font-bold text-slate-800 dark:text-slate-100 break-words">${titleText}</span>` +
-                `<span class="text-[10px] font-medium text-slate-500 dark:text-slate-400 shrink-0">${escapeHtml(dateText)}</span>` +
-            `</div>` +
-            `<div class="flex flex-wrap items-center gap-1">${threadBadgeHtml}${initBadgeHtml}</div>` +
-            patternsHtml +
-            langIntentHtml +
-            quotesHtml +
-            sessionsHtml +
-        `</div>`
-    );
-}
-
-function renderPatternCardHtml(pt) {
-    if (!pt || typeof pt !== "object") return "";
-    const headerTitle = escapeHtml(pt.title || pt.pattern_id || "Pattern");
-    const updatedHtml = pt.last_updated
-        ? `<span class="text-[10px] text-slate-400 dark:text-slate-500">Updated ${escapeHtml(pt.last_updated)}</span>`
-        : "";
-    const baselineHtml = pt.historical_baseline
-        ? `<div class="text-[11px] text-slate-600 dark:text-slate-300"><span class="font-semibold text-slate-700 dark:text-slate-200">Historical baseline:</span> ${escapeHtml(pt.historical_baseline)}</div>`
-        : "";
-    const progressHtml = pt.recent_progress_and_strengths
-        ? `<div class="text-[11px] text-slate-600 dark:text-slate-300"><span class="font-semibold text-emerald-700 dark:text-emerald-300">Recent progress:</span> ${escapeHtml(pt.recent_progress_and_strengths)}</div>`
-        : "";
-    const triggersHtml = (Array.isArray(pt.recurring_triggers) && pt.recurring_triggers.length > 0)
-        ? `<div class="text-[11px] text-slate-600 dark:text-slate-300"><span class="font-semibold">Triggers:</span> ${escapeHtml(pt.recurring_triggers.join("; "))}</div>`
-        : "";
-    const helpsHtml = (Array.isArray(pt.helpful_interventions) && pt.helpful_interventions.length > 0)
-        ? `<div class="text-[11px] text-slate-600 dark:text-slate-300"><span class="font-semibold">Helpful:</span> ${escapeHtml(pt.helpful_interventions.join("; "))}</div>`
-        : "";
-    const refsHtml = (Array.isArray(pt.ref_episode_ids) && pt.ref_episode_ids.length > 0)
-        ? `<div class="text-[10px] text-slate-400 dark:text-slate-500 break-all">Ref episodes: ${escapeHtml(pt.ref_episode_ids.join(", "))}</div>`
-        : "";
-
-    return (
-        `<div class="forensic-card rounded-lg bg-white/80 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-700/80 p-2.5 space-y-1 min-w-0">` +
-            `<div class="flex flex-wrap items-center justify-between gap-1.5">` +
-                `<span class="text-[11px] font-bold text-slate-800 dark:text-slate-100">${headerTitle}</span>` +
-                updatedHtml +
-            `</div>` +
-            baselineHtml +
-            progressHtml +
-            triggersHtml +
-            helpsHtml +
-            refsHtml +
-        `</div>`
-    );
-}
-
-function buildToolPillsHtml(toolPills) {
-    if (!Array.isArray(toolPills) || toolPills.length === 0) return "";
-    const listItems = toolPills.map(p => {
-        const toolName = String(p?.tool || "");
-        const iconClass = getToolIconClass(toolName);
-        const label = escapeHtml(p?.label || toolName || "Retrieved history");
-        const detail = p?.detail ? ` <span class="text-slate-400 break-all">(${escapeHtml(p.detail)})</span>` : "";
-
-        let extraHtml = "";
-        if (toolName === "search_episodes" && Array.isArray(p?.meta?.episodes) && p.meta.episodes.length > 0) {
-            const episodeCards = p.meta.episodes.map(renderEpisodeForensicCardHtml).filter(Boolean).join("");
-            if (episodeCards) {
-                extraHtml = `<div class="mt-1.5 space-y-1.5">${episodeCards}</div>`;
-            }
-        } else if (toolName === "get_pattern" && p?.meta?.pattern) {
-            const patternCard = renderPatternCardHtml(p.meta.pattern);
-            if (patternCard) {
-                extraHtml = `<div class="mt-1.5">${patternCard}</div>`;
-            }
-        } else if (toolName === "read_raw_chunk" && p?.meta?.chunk) {
-            const ck = p.meta.chunk;
-            const ckRange = (ck.date_start && ck.date_end && ck.date_start !== ck.date_end)
-                ? `${ck.date_start} to ${ck.date_end}`
-                : (ck.date_start || ck.date_end || "");
-            const ckParts = [ck.thread_name, ck.platform, ckRange, ck.message_count ? `${ck.message_count} msgs` : ""].filter(Boolean);
-            if (ckParts.length > 0) {
-                extraHtml = `<div class="mt-1 text-[11px] text-slate-500 dark:text-slate-400">${escapeHtml(ckParts.join(" | "))}</div>`;
-            }
-        } else if ((toolName === "read_private_context" || toolName === "read_shared_foundation") && p?.meta) {
-            const tags = toolName === "read_private_context" ? p.meta.relevant_tags : p.meta.relevant_themes;
-            const metaBits = [];
-            if (p.meta.last_updated) metaBits.push(`Updated ${p.meta.last_updated}`);
-            if (Array.isArray(tags) && tags.length > 0) metaBits.push(`Tags: ${tags.join(", ")}`);
-            if (metaBits.length > 0) {
-                extraHtml = `<div class="mt-1 text-[11px] text-slate-500 dark:text-slate-400">${escapeHtml(metaBits.join(" | "))}</div>`;
-            }
-        }
-
-        return (
-            `<li class="text-xs text-slate-600 dark:text-slate-300 min-w-0">` +
-                `<div class="flex items-start gap-1.5">` +
-                    `<i class="${iconClass} text-[10px] mt-1 shrink-0"></i>` +
-                    `<div class="min-w-0 flex-1"><span>${label}</span>${detail}${extraHtml}</div>` +
-                `</div>` +
-            `</li>`
-        );
-    }).join("");
-
-    const summaryText = toolPills.length === 1
-        ? escapeHtml(toolPills[0]?.label || "Checked historical context")
-        : `Checked ${toolPills.length} context sources`;
-    const summaryIconClass = toolPills.length === 1
-        ? getToolIconClass(toolPills[0]?.tool)
-        : "fas fa-database text-indigo-500";
-
-    return (
-        `<details class="context-pill mb-2.5 block max-w-full rounded-xl bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs text-slate-600 dark:text-slate-300">` +
-            `<summary class="flex items-center gap-2 font-medium select-none min-w-0">` +
-                `<i class="${summaryIconClass} text-[11px] shrink-0"></i>` +
-                `<span class="truncate">${summaryText}</span>` +
-                `<i class="fas fa-chevron-right pill-chevron text-[10px] text-slate-400 transition-transform ml-auto shrink-0"></i>` +
-            `</summary>` +
-            `<ul class="mt-2 pt-2 border-t border-slate-200 dark:border-slate-700 space-y-2 list-none pl-0">${listItems}</ul>` +
-        `</details>`
-    );
-}
-
 function renderMessages() {
     const listEl = els["messages-list"];
     const welcomeEl = els["welcome-state"];
@@ -597,20 +347,14 @@ function renderMessages() {
                 `</div>`
             );
         } else {
-            const pillsHtml = buildToolPillsHtml(msg.toolPills);
             const bodyHtml = renderSafeMarkdown(msg.content || "");
-            const modelFooter = msg.modelUsed
-                ? `<div class="mt-2 text-[11px] text-slate-400 dark:text-slate-500">${escapeHtml(msg.modelUsed)}</div>`
-                : "";
             blocks.push(
                 `<div class="flex items-start gap-3">` +
                     `<div class="w-8 h-8 rounded-xl bg-indigo-600/10 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0 mt-1">` +
                         `<i class="fas fa-scale-balanced text-sm"></i>` +
                     `</div>` +
                     `<div class="flex-1 min-w-0 bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl rounded-tl-sm px-4 py-3.5 shadow-xs">` +
-                        pillsHtml +
                         `<div class="md-prose text-slate-800 dark:text-slate-100">${bodyHtml}</div>` +
-                        modelFooter +
                     `</div>` +
                 `</div>`
             );
@@ -653,25 +397,70 @@ function autoResizeComposer() {
     ta.style.height = Math.min(ta.scrollHeight, 176) + "px";
 }
 
-function showLiveThinking(statusText) {
+function showLiveThinking(statusText = "Thinking...") {
     els["live-thinking"].classList.remove("hidden");
     els["live-thinking-text"].textContent = statusText || "Thinking...";
     els["chat-scroll"].scrollTop = els["chat-scroll"].scrollHeight;
 }
 
-function addLiveToolPill(pill) {
-    if (!pill || !pill.label) return;
-    const span = document.createElement("span");
-    const iconClass = getToolIconClass(pill.tool);
-    span.className = "inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800";
-    span.innerHTML = `<i class="${iconClass} text-[10px]"></i><span>${escapeHtml(pill.label)}</span>`;
-    els["live-tool-pills"].appendChild(span);
-    els["chat-scroll"].scrollTop = els["chat-scroll"].scrollHeight;
-}
-
 function hideLiveThinking() {
     els["live-thinking"].classList.add("hidden");
-    els["live-tool-pills"].innerHTML = "";
+}
+
+async function writeTurnTelemetryLog({
+    profileKey,
+    sessionId,
+    telemetry,
+    fallbackModel,
+    turnStartMs,
+    status,
+    errorMessage = ""
+}) {
+    if (!profileKey) return;
+    try {
+        const logId = createClientId("log");
+        const safeCalls = Array.isArray(telemetry?.tool_calls)
+            ? telemetry.tool_calls.slice(0, 50).map(tc => ({
+                name: String(tc?.name || "unknown").slice(0, 80),
+                target_id_or_scope: String(tc?.target_id_or_scope || "unknown").slice(0, 120),
+                duration_ms: Math.max(0, Math.round(Number(tc?.duration_ms) || 0)),
+                ok: Boolean(tc?.ok)
+            }))
+            : [];
+        const callCount = safeCalls.length;
+        const latencyMs = Number.isFinite(Number(telemetry?.total_latency_ms))
+            ? Math.max(0, Math.min(600000, Math.round(Number(telemetry.total_latency_ms))))
+            : Math.max(0, Math.min(600000, Math.round(Date.now() - (turnStartMs || Date.now()))));
+        const inTokens = Number.isFinite(Number(telemetry?.input_tokens))
+            ? Math.max(0, Math.min(50000000, Math.round(Number(telemetry.input_tokens))))
+            : 0;
+        const outTokens = Number.isFinite(Number(telemetry?.output_tokens))
+            ? Math.max(0, Math.min(50000000, Math.round(Number(telemetry.output_tokens))))
+            : 0;
+
+        const payload = {
+            timestamp: new Date().toISOString(),
+            profile_key: profileKey,
+            session_id: String(sessionId || "").slice(0, 160),
+            model_used: String(telemetry?.model_used || fallbackModel || DEFAULT_GEMINI_MODEL).slice(0, 120),
+            fallback_used: Boolean(telemetry?.fallback_used),
+            tool_call_count: callCount,
+            tool_calls: safeCalls,
+            excessive_tools: callCount >= 4,
+            input_tokens: inTokens,
+            output_tokens: outTokens,
+            total_latency_ms: latencyMs,
+            status: status === "error" ? "error" : "ok"
+        };
+
+        if (payload.status === "error" && errorMessage) {
+            payload.error_message = String(errorMessage).replace(/\s+/g, " ").trim().slice(0, 500);
+        }
+
+        await setDoc(getDiagnosticsToolLogDoc(logId), payload);
+    } catch (logErr) {
+        console.warn("Telemetry log skipped:", logErr?.message || logErr);
+    }
 }
 
 async function handleSendMessage(rawText) {
@@ -692,8 +481,11 @@ async function handleSendMessage(rawText) {
 
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
+    const turnStartMs = nowMs;
+    const configuredModel = state.apiSecrets.defaultModel || DEFAULT_GEMINI_MODEL;
     let sessionId = state.activeSessionId;
     let isBrandNewSession = false;
+    let turnTelemetry = null;
 
     try {
         if (!sessionId) {
@@ -758,39 +550,34 @@ async function handleSendMessage(rawText) {
         const priorHistory = state.messages.slice();
         state.messages.push({ id: `local_u_${nowMs}`, role: "user", content: userText, createdAtMs: nowMs });
         renderMessages();
-        showLiveThinking("Reviewing context...");
+        showLiveThinking("Thinking...");
 
         const memSummary = getMemorySummary();
         const systemInstruction = buildMediatorSystemPrompt({
             profileKey: state.profileKey,
             coreDossierData: getCoreDossierData(),
             privateContextIndex: getPrivateContextSummary(),
+            sharedLiveNotes: getSharedLiveNotes(),
+            privateNotes: getPrivateNotes(),
+            activeTopics: getActiveTopics(8),
             availablePatternIds: memSummary.patternIds,
             episodeCount: memSummary.episodeCount
         });
 
         const result = await runMediatorTurn({
             apiKey,
-            preferredModel: state.apiSecrets.defaultModel || DEFAULT_GEMINI_MODEL,
+            preferredModel: configuredModel,
             systemInstruction,
             priorMessages: priorHistory,
             userText,
             tools: MEDIATOR_TOOLS,
-            executeTool: (name, args) => executeMediatorTool(name, args, { profileKey: state.profileKey }),
-            onStatus: (evt) => {
-                if (evt.type === "tool") {
-                    showLiveThinking(evt.pill?.label || "Checking shared history...");
-                    addLiveToolPill(evt.pill);
-                } else if (evt.type === "info") {
-                    showLiveThinking(evt.label);
-                }
-            }
+            executeTool: (name, args) => executeMediatorTool(name, args, { profileKey: state.profileKey })
         });
+        turnTelemetry = result.telemetry || null;
 
         const replyMs = Date.now();
         const replyIso = new Date(replyMs).toISOString();
         const replyMsgId = createClientId("msg");
-        const cleanPills = (result.toolPills || []).map(sanitizePillForStorage);
 
         const assistantDoc = {
             role: "assistant",
@@ -798,8 +585,7 @@ async function handleSendMessage(rawText) {
             ownerUid: state.currentUser.uid,
             createdAtMs: replyMs,
             createdAtIso: replyIso,
-            modelUsed: result.modelUsed,
-            toolPills: cleanPills
+            modelUsed: result.modelUsed
         };
 
         await setDoc(getSessionMessageDoc(state.profileKey, sessionId, replyMsgId), assistantDoc);
@@ -813,6 +599,15 @@ async function handleSendMessage(rawText) {
         state.messages.push({ id: replyMsgId, ...assistantDoc });
         els["model-status-text"].textContent = result.modelUsed || DEFAULT_GEMINI_MODEL;
 
+        void writeTurnTelemetryLog({
+            profileKey: state.profileKey,
+            sessionId,
+            telemetry: turnTelemetry,
+            fallbackModel: configuredModel,
+            turnStartMs,
+            status: "ok"
+        });
+
         const sessObj = state.sessions.find(s => s.id === sessionId);
         if (sessObj) {
             sessObj.updatedAtMs = replyMs;
@@ -823,6 +618,15 @@ async function handleSendMessage(rawText) {
         renderMessages();
     } catch (err) {
         console.error("Mediator turn failed:", err);
+        void writeTurnTelemetryLog({
+            profileKey: state.profileKey,
+            sessionId: sessionId || "",
+            telemetry: turnTelemetry || err?.telemetry || null,
+            fallbackModel: configuredModel,
+            turnStartMs,
+            status: "error",
+            errorMessage: err?.message || "Request failed"
+        });
         state.messages.push({
             id: `local_err_${Date.now()}`,
             role: "assistant",
@@ -863,7 +667,7 @@ async function enterAuthenticatedWorkspace(user, profileKey) {
         els["btn-open-api-secrets"].classList.add("hidden");
     }
 
-    const [secrets, memSummary] = await Promise.all([
+    const [secrets] = await Promise.all([
         loadApiSecrets(),
         loadInitialSharedMemory(profileKey),
         loadSessionsList()
@@ -871,14 +675,6 @@ async function enterAuthenticatedWorkspace(user, profileKey) {
 
     state.apiSecrets = secrets;
     els["model-status-text"].textContent = secrets.defaultModel || DEFAULT_GEMINI_MODEL;
-    if (memSummary.hasDossier) {
-        const privSuffix = memSummary.privateDocCount > 0 ? ` | ${memSummary.privateDocCount} private` : "";
-        els["sidebar-memory-badge"].textContent = `${memSummary.episodeCount} episodes${privSuffix}`;
-    } else {
-        els["sidebar-memory-badge"].textContent = memSummary.privateDocCount > 0
-            ? `Ready (${memSummary.privateDocCount} private)`
-            : "Ready (no dossier yet)";
-    }
 
     if (!secrets.geminiApiKey) {
         els["api-key-warning"].classList.remove("hidden");
@@ -1092,13 +888,6 @@ function bindEvents() {
 
     document.querySelectorAll("[data-close-modal]").forEach(btn => {
         btn.addEventListener("click", () => closeModal(btn.dataset.closeModal));
-    });
-
-    document.querySelectorAll(".starter-card").forEach(card => {
-        card.addEventListener("click", () => {
-            const promptText = card.dataset.prompt || "";
-            if (promptText) handleSendMessage(promptText);
-        });
     });
 
     els["chat-input"].addEventListener("input", autoResizeComposer);
