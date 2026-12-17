@@ -52,7 +52,7 @@ export const PROFILES = {
     }
 };
 
-const app = initializeApp(firebaseConfig);
+const app = initializeApp(firebaseConfig, "mediator");
 const db = getFirestore(app);
 const auth = getAuth(app);
 

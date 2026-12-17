@@ -825,12 +825,12 @@ const renderDebtRow = (item) => {
         // --- Init ---
         onAuthStateChanged(auth, (u) => {
             state.user = u;
-            state.isLoading = false;
             if (unsubAccounts) {
                 unsubAccounts();
                 unsubAccounts = null;
             }
             if (u) {
+                state.isLoading = false;
                 unsubAccounts = onSnapshot(getBudgetDoc('users', 'He35YiePGFeHK298DTrtvvv2ujj1', 'accounts_data', 'current_config'), (snap) => {
                     if (snap.exists()) {
                         const d = snap.data();

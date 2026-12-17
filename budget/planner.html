@@ -624,11 +624,11 @@
         // --- Initialization ---
         onAuthStateChanged(auth, (u) => {
             state.user = u;
-            state.isLoading = false;
             unsubs.forEach(fn => fn());
             unsubs = [];
             
             if (u) {
+                state.isLoading = false;
                 // Initialize Listeners
                 unsubs.push(onSnapshot(getBudgetDoc('users', 'He35YiePGFeHK298DTrtvvv2ujj1', 'paycheck_data', 'current_config'), (snap) => {
                     state.masterPay = snap.data() || {};

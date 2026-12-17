@@ -11,7 +11,7 @@ const firebaseConfig = {
     appId: "1:761342715921:web:3f05487a9a40beaccfe9b0"
 };
 
-const app = initializeApp(firebaseConfig);
+const app = initializeApp(firebaseConfig, "budget");
 const db = getFirestore(app);
 const auth = getAuth(app);
 
@@ -116,6 +116,24 @@ if (typeof window !== 'undefined') {
     setTimeout(initEnvToggleUI, 0);
 }
 
+const ensureBudgetAuth = async () => {
+    if (typeof auth.authStateReady === 'function') {
+        await auth.authStateReady();
+    }
+    if (auth.currentUser) return auth.currentUser;
+    return signInAnonymously(auth);
+};
+
+export const initBudgetAuth = () => {
+    if (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') {
+        return navigator.locks.request('quick_utils_budget_anon_auth', ensureBudgetAuth);
+    }
+    return ensureBudgetAuth();
+};
+
 export { db, auth };
 
-signInAnonymously(auth).catch(console.error);
+initBudgetAuth().catch((err) => {
+    console.error("Budget anonymous auth failed, retrying:", err);
+    setTimeout(() => initBudgetAuth().catch(console.error), 1500);
+});

@@ -403,7 +403,6 @@
         // --- Init ---
         onAuthStateChanged(auth, (u) => {
             state.user = u;
-            state.isLoading = false;
             if (unsubBudget) {
                 unsubBudget();
                 unsubBudget = null;
@@ -413,6 +412,7 @@
                 unsubAccounts = null;
             }
             if (u) {
+                state.isLoading = false;
                 // 1. Listen to manual budget items
                 unsubBudget = onSnapshot(getBudgetDoc('users', 'He35YiePGFeHK298DTrtvvv2ujj1', 'budget_items_data', 'current_config'), (snap) => {
                     if (snap.exists()) {

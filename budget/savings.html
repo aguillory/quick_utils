@@ -576,7 +576,6 @@
         // --- Init ---
         onAuthStateChanged(auth, (u) => {
             state.user = u;
-            state.isLoading = false;
             if (unsubGoals) {
                 unsubGoals();
                 unsubGoals = null;
@@ -587,6 +586,7 @@
             }
             
             if (u) {
+                state.isLoading = false;
                 // Load Goals
                 unsubGoals = onSnapshot(getBudgetDoc('users', 'He35YiePGFeHK298DTrtvvv2ujj1', 'savings_goals_data', 'current_config'), (snap) => {
                     if (snap.exists()) {

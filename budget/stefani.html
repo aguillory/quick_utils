@@ -263,12 +263,12 @@
         // --- Init ---
         onAuthStateChanged(auth, (u) => {
             state.user = u;
-            state.isLoading = false;
             if (unsubscribeSnap) {
                 unsubscribeSnap();
                 unsubscribeSnap = null;
             }
             if (u) {
+                state.isLoading = false;
                 // Real-time listener
                 const q = query(getBudgetCollection(COLLECTION_NAME), orderBy("date", "desc"));
                 unsubscribeSnap = onSnapshot(q, (snapshot) => {
