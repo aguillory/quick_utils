@@ -1456,7 +1456,7 @@ export async function loadIntegrationsConfigFromFirestore() {
         const doc = await window.getNiptoCollection('config').doc('integrations').get();
         if (doc.exists) {
             const data = doc.data() || {};
-            if (!data.geminiModel || /(2\.5|3\.8)/i.test(String(data.geminiModel))) {
+            if (!data.geminiModel || /(carbon|neon|argon|pro|ultra|genie|2\.5)/i.test(String(data.geminiModel))) {
                 data.geminiModel = 'gemini-4-hydrogen';
                 window.getNiptoCollection('config').doc('integrations').set({ geminiModel: 'gemini-4-hydrogen' }, { merge: true }).catch(() => {});
             }
@@ -1472,11 +1472,11 @@ export async function loadIntegrationsConfigFromFirestore() {
 
 export async function saveIntegrationsConfigToFirestore(cfg) {
     const sanitized = { ...cfg };
-    if ('geminiModel' in sanitized && (!sanitized.geminiModel || /(2\.5|3\.8)/i.test(String(sanitized.geminiModel)))) {
+    if ('geminiModel' in sanitized && (!sanitized.geminiModel || /(carbon|neon|argon|pro|ultra|genie|2\.5)/i.test(String(sanitized.geminiModel)))) {
         sanitized.geminiModel = 'gemini-4-hydrogen';
     }
     state.integrationsConfig = { ...state.integrationsConfig, ...sanitized };
-    if (!state.integrationsConfig.geminiModel || /(2\.5|3\.8)/i.test(String(state.integrationsConfig.geminiModel))) {
+    if (!state.integrationsConfig.geminiModel || /(carbon|neon|argon|pro|ultra|genie|2\.5)/i.test(String(state.integrationsConfig.geminiModel))) {
         state.integrationsConfig.geminiModel = 'gemini-4-hydrogen';
     }
     try {

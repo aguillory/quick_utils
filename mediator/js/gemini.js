@@ -6,9 +6,7 @@ export const DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen";
 
 const STATIC_FALLBACK_MODELS = [
     "gemini-4-hydrogen",
-    "gemini-4-neon",
     "gemini-3.5-flash-lite",
-    "gemini-4-carbon",
     "gemini-3.1-flash-lite"
 ];
 
@@ -16,9 +14,55 @@ const INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1/interacti
 const MODELS_DISCOVERY_URL = "https://generativelanguage.googleapis.com/v1beta/models";
 const MAX_TOOL_ROUNDS = 6;
 const REQUEST_TIMEOUT_MS = 60000;
+const CHAT_TEMPERATURE = 0.35;
+const CHAT_THINKING_LEVEL = "medium";
+
+const modelUnsupportedConfigKeys = new Map();
+
+function modelSupportsThinkingLevel(modelId) {
+    return /^gemini-(?:3(?:\.\d+)?|4)/i.test(String(modelId || "").trim());
+}
+
+function getUnsupportedConfigKeys(modelId) {
+    const key = String(modelId || "").trim().toLowerCase();
+    let set = modelUnsupportedConfigKeys.get(key);
+    if (!set) {
+        set = new Set();
+        modelUnsupportedConfigKeys.set(key, set);
+    }
+    return set;
+}
+
+function buildChatGenerationConfig(modelId) {
+    const unsupported = getUnsupportedConfigKeys(modelId);
+    const config = {};
+    if (!unsupported.has("temperature")) {
+        config.temperature = CHAT_TEMPERATURE;
+    }
+    if (modelSupportsThinkingLevel(modelId) && !unsupported.has("thinking_level")) {
+        config.thinking_level = CHAT_THINKING_LEVEL;
+    }
+    return Object.keys(config).length > 0 ? config : null;
+}
+
+function detectRejectedConfigKeys(err, sentConfig) {
+    if (!sentConfig || Number(err?.status || 0) !== 400) return [];
+    const msg = String(err?.message || "");
+    const rejected = [];
+    if ("thinking_level" in sentConfig && /thinking_level|thinkingLevel|thinking.*not supported|unsupported.*thinking|invalid.*thinking/i.test(msg)) {
+        rejected.push("thinking_level");
+    }
+    if ("temperature" in sentConfig && /temperature/i.test(msg)) {
+        rejected.push("temperature");
+    }
+    if (rejected.length === 0 && /generation_config|generationConfig/i.test(msg)) {
+        rejected.push(...Object.keys(sentConfig));
+    }
+    return rejected;
+}
 
 function isDeprecatedModelName(modelId) {
-    return /(1\.5|2\.0|2\.5|3\.8|argon)/i.test(String(modelId || ""));
+    return /(1\.5|2\.0|2\.5|3\.8|argon|neon|carbon|pro|ultra|genie)/i.test(String(modelId || ""));
 }
 
 export function sanitizeModelName(preferredModel) {
@@ -46,7 +90,7 @@ export async function discoverFallbackModels(apiKey) {
         }
         const data = await res.json();
         const rawModels = Array.isArray(data.models) ? data.models : [];
-        const excludedRe = /(tts|image|imagen|banana|omni|veo|lyria|genie|embed|transcribe|decision|robotics|computer-use|learnlm|1\.5|2\.0|2\.5|3\.8|argon)/i;
+        const excludedRe = /(tts|image|imagen|banana|omni|veo|lyria|genie|embed|transcribe|decision|robotics|computer-use|learnlm|1\.5|2\.0|2\.5|3\.8|argon|neon|carbon|pro|ultra)/i;
 
         const eligible = rawModels
             .filter(m => {
@@ -106,7 +150,7 @@ export function buildRollingHistorySteps(priorMessages, currentUserText, maxTurn
     return steps;
 }
 
-async function callInteractionsSingle({ apiKey, model, systemInstruction, tools, inputSteps }) {
+async function callInteractionsSingle({ apiKey, model, systemInstruction, tools, inputSteps, generationConfig = null }) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     try {
@@ -116,6 +160,9 @@ async function callInteractionsSingle({ apiKey, model, systemInstruction, tools,
             system_instruction: systemInstruction,
             input: inputSteps
         };
+        if (generationConfig && Object.keys(generationConfig).length > 0) {
+            body.generation_config = generationConfig;
+        }
         if (Array.isArray(tools) && tools.length > 0) {
             body.tools = tools;
         }
@@ -153,6 +200,39 @@ async function callInteractionsSingle({ apiKey, model, systemInstruction, tools,
     }
 }
 
+async function callInteractionsWithConfigFallback({ apiKey, model, systemInstruction, tools, inputSteps }) {
+    const unsupported = getUnsupportedConfigKeys(model);
+    for (let attempt = 0; attempt < 3; attempt++) {
+        const generationConfig = buildChatGenerationConfig(model);
+        try {
+            return await callInteractionsSingle({
+                apiKey,
+                model,
+                systemInstruction,
+                tools,
+                inputSteps,
+                generationConfig
+            });
+        } catch (err) {
+            const rejectedKeys = detectRejectedConfigKeys(err, generationConfig);
+            if (rejectedKeys.length === 0) {
+                throw err;
+            }
+            for (const key of rejectedKeys) {
+                unsupported.add(key);
+            }
+        }
+    }
+    return await callInteractionsSingle({
+        apiKey,
+        model,
+        systemInstruction,
+        tools,
+        inputSteps,
+        generationConfig: null
+    });
+}
+
 function isRecoverableModelError(err) {
     const status = Number(err?.status || 0);
     const msg = String(err?.message || "");
@@ -163,7 +243,7 @@ function isRecoverableModelError(err) {
 
 async function callWithModelFallback({ apiKey, activeModel, systemInstruction, tools, inputSteps, onStatus }) {
     try {
-        const data = await callInteractionsSingle({
+        const data = await callInteractionsWithConfigFallback({
             apiKey,
             model: activeModel,
             systemInstruction,
@@ -191,7 +271,7 @@ async function callWithModelFallback({ apiKey, activeModel, systemInstruction, t
                 if (onStatus) {
                     onStatus({ type: "info", label: `Retrying with ${candidate}...` });
                 }
-                const data = await callInteractionsSingle({
+                const data = await callInteractionsWithConfigFallback({
                     apiKey,
                     model: candidate,
                     systemInstruction,

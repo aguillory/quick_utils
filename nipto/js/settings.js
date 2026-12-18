@@ -22,7 +22,7 @@ export function openSettingsModal() {
     if (geminiInput) geminiInput.value = cfg.geminiApiKey || '';
 
     let currentModel = (cfg.geminiModel || DEFAULT_GEMINI_MODEL).trim();
-    if (!currentModel || /(2\.5|3\.8)/i.test(currentModel)) {
+    if (!currentModel || /(carbon|neon|argon|pro|ultra|genie|2\.5)/i.test(currentModel)) {
         currentModel = DEFAULT_GEMINI_MODEL;
     }
     if (geminiModelInput) geminiModelInput.value = currentModel;
@@ -78,7 +78,7 @@ export function closeSettingsModal() {
 export async function saveSettingsModal() {
     const geminiKey = document.getElementById('settingGeminiApiKey')?.value.trim() || '';
     let geminiModel = document.getElementById('settingGeminiModel')?.value.trim() || DEFAULT_GEMINI_MODEL;
-    if (!geminiModel || /(2\.5|3\.8)/i.test(geminiModel)) {
+    if (!geminiModel || /(carbon|neon|argon|pro|ultra|genie|2\.5)/i.test(geminiModel)) {
         geminiModel = DEFAULT_GEMINI_MODEL;
     }
     const haWebhook = document.getElementById('settingHaWebhookUrl')?.value.trim() || '';
@@ -149,7 +149,7 @@ export async function testGeminiConnection() {
     }
 
     let model = (modelInput?.value || state.integrationsConfig?.geminiModel || DEFAULT_GEMINI_MODEL).trim();
-    if (!model || /(2\.5|3\.8)/i.test(model)) {
+    if (!model || /(carbon|neon|argon|pro|ultra|genie|2\.5)/i.test(model)) {
         model = DEFAULT_GEMINI_MODEL;
         if (modelInput) modelInput.value = model;
     }

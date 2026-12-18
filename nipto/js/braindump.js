@@ -150,7 +150,7 @@ export async function discoverEligibleGeminiModels(apiKey) {
     const eligible = models.filter(m => {
         const id = (m.name || '').replace(/^models\//, '').toLowerCase();
         const supportsGen = Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent');
-        const isExcluded = /(tts|image|imagen|veo|embed|aqa|audio|robotics|computer-use|learnlm|2\.5|3\.8)/i.test(id);
+        const isExcluded = /(tts|image|imagen|veo|embed|aqa|audio|robotics|computer-use|learnlm|carbon|neon|argon|pro|ultra|genie|2\.5)/i.test(id);
         const isGemini = id.startsWith('gemini-');
         return supportsGen && isGemini && !isExcluded;
     }).map(m => (m.name || '').replace(/^models\//, ''));
@@ -248,7 +248,7 @@ export async function callGeminiWithFallback(
     auditMeta = {}
 ) {
     let primary = (preferredModel || DEFAULT_GEMINI_MODEL).trim().replace(/^models\//, '');
-    if (!primary || /(2\.5|3\.8)/i.test(primary)) {
+    if (!primary || /(carbon|neon|argon|pro|ultra|genie|2\.5)/i.test(primary)) {
         primary = DEFAULT_GEMINI_MODEL;
     }
 
@@ -490,7 +490,7 @@ export async function parseWithGemini() {
     const availableCategories = getEligibleTaskCategories();
 
     let configuredModel = (state.integrationsConfig?.geminiModel || DEFAULT_GEMINI_MODEL).trim();
-    if (!configuredModel || /(2\.5|3\.8)/i.test(configuredModel)) {
+    if (!configuredModel || /(carbon|neon|argon|pro|ultra|genie|2\.5)/i.test(configuredModel)) {
         configuredModel = DEFAULT_GEMINI_MODEL;
     }
 
