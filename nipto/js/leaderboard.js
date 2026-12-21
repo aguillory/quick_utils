@@ -216,8 +216,13 @@ export function rebuildCompletedThisWeek() {
                 if (comp.completedByChore) return;
                 const compId = `routine_${r.uid}_${dKey}`;
                 if (!compMap.has(compId)) {
-                    const routinePts = api.getRoutinePoints(r);
-                    const doerUid = comp.completedByUid || (r.assignees && r.assignees.length === 1 ? r.assignees[0] : '');
+                    const routinePts = (comp.points !== undefined && Number(comp.points) > 0)
+                        ? Number(comp.points)
+                        : api.getRoutinePoints(r);
+                    const doerUids = (Array.isArray(comp.completedByUids) && comp.completedByUids.length > 0)
+                        ? comp.completedByUids.filter(Boolean)
+                        : (comp.completedByUid ? [comp.completedByUid] : (r.assignees && r.assignees.length === 1 ? [r.assignees[0]] : []));
+                    const doerUid = doerUids[0] || '';
                     const userObj = ALL_USERS.find(u => u.uid === doerUid);
                     const userName = comp.completedByName || userObj?.name || 'User';
 
@@ -234,6 +239,7 @@ export function rebuildCompletedThisWeek() {
                         title: r.name,
                         user: userName,
                         userUid: doerUid,
+                        userUids: doerUids,
                         points: routinePts,
                         completedAt: comp.completedAt || `${dKey}T12:00:00`,
                         dateKey: dKey,
@@ -257,15 +263,27 @@ export function rebuildCompletedThisWeek() {
                     t.completedActivityUids.forEach(uid => addClaimedUid(claimedActivityUids, uid));
                 }
                 if (!compMap.has(compId)) {
-                    const doerUid = t.completedBy?.[0] || t.assignees?.[0] || '';
-                    const userObj = ALL_USERS.find(u => u.uid === doerUid);
+                    const doerUids = (Array.isArray(t.completedBy) && t.completedBy.length > 0)
+                        ? t.completedBy.filter(Boolean)
+                        : (t.assignees?.[0] ? [t.assignees[0]] : []);
+                    const doerUid = doerUids[0] || '';
+                    const doerNames = doerUids
+                        .map(uid => ALL_USERS.find(u => u.uid === uid)?.name)
+                        .filter(Boolean);
+                    const isQuickAdd = Boolean(
+                        t.category === '\u26A1 Quick Add' ||
+                        t.category === '&#x26A1; Quick Add' ||
+                        t.notes === 'Quick added points'
+                    );
                     compMap.set(compId, {
                         id: compId,
                         itemId: t.id,
                         sourceType: 'todo',
+                        isQuickAdd,
                         title: t.name,
-                        user: userObj?.name || (t.completedBy?.[0] ? 'User' : 'Someone'),
+                        user: doerNames.length > 0 ? doerNames.join(', ') : (t.completedBy?.[0] ? 'User' : 'Someone'),
                         userUid: doerUid,
+                        userUids: doerUids,
                         points: (Array.isArray(t.subTasks) && t.subTasks.length > 0)
                             ? 0
                             : (t.points !== undefined ? Number(t.points) : 5),
@@ -435,16 +453,30 @@ export function renderDoneThisWeekFeed() {
         filtered = items.filter(it => {
             const itUid = (it.userUid || '').toLowerCase();
             const itUser = (it.user || '').toLowerCase();
-            const matchesUid = activeUid && itUid === activeUid.toLowerCase();
-            const matchesName = activeName && itUser === activeName;
+            const matchesUid = activeUid && (
+                itUid === activeUid.toLowerCase() ||
+                (Array.isArray(it.userUids) && it.userUids.some(u => String(u || '').toLowerCase() === activeUid.toLowerCase()))
+            );
+            const matchesName = activeName && (
+                itUser === activeName ||
+                itUser.split(',').map(s => s.trim()).includes(activeName)
+            );
             return matchesUid || matchesName;
         });
     }
 
+    const getDisplayedPoints = (it) => {
+        const rawPts = Number(it.points) || 0;
+        if (doneTodayView === 'me' && it.sourceType !== 'nipto' && Array.isArray(it.userUids) && it.userUids.length > 1) {
+            return Math.ceil(rawPts / it.userUids.length);
+        }
+        return rawPts;
+    };
+
     filtered.sort((a, b) => new Date(b.completedAt || 0) - new Date(a.completedAt || 0));
 
     const totalCount = filtered.length;
-    const totalPts = filtered.reduce((sum, it) => sum + (Number(it.points) || 0), 0);
+    const totalPts = filtered.reduce((sum, it) => sum + getDisplayedPoints(it), 0);
 
     // If static #doneWeekNavBar is not in HTML, render inline week controls at top of feed
     const hasStaticNavBar = !!document.getElementById('doneWeekNavBar');
@@ -496,7 +528,7 @@ export function renderDoneThisWeekFeed() {
 
     sortedDayKeys.forEach(dKey => {
         const dayItems = groupsByDate[dKey];
-        const dayPts = dayItems.reduce((acc, it) => acc + (Number(it.points) || 0), 0);
+        const dayPts = dayItems.reduce((acc, it) => acc + getDisplayedPoints(it), 0);
         const dayDateObj = new Date(`${dKey}T12:00:00`);
         const isToday = dKey === todayKey;
         const dayLabel = isToday
@@ -518,13 +550,14 @@ export function renderDoneThisWeekFeed() {
             const userName = it.user || userObj?.name || 'Someone';
 
             let typeIcon = '&#x2714;';
-            if (it.sourceType === 'routine') typeIcon = '&#x21BB;';
+            if (it.isQuickAdd) typeIcon = '&#x26A1;';
+            else if (it.sourceType === 'routine') typeIcon = '&#x21BB;';
             else if (it.sourceType === 'todo') typeIcon = '&#x1F4CB;';
             else if (it.sourceType === 'subtask') typeIcon = '&#x25AA;';
 
             const rowDateKey = it.dateKey || dKey;
             const timeSuffixHtml = timeStr ? ' &bull; ' + escapeHtml(timeStr) : '';
-            const ptsVal = Number(it.points) || 0;
+            const ptsVal = getDisplayedPoints(it);
             const ptsBadgeHtml = ptsVal > 0
                 ? '<span class="pts-badge" style="font-size: 10px; flex-shrink: 0;">+' + ptsVal + ' pts</span>'
                 : '';

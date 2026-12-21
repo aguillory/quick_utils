@@ -2108,3 +2108,101 @@ input[list]:focus {
         text-align: left;
     }
 }
+
+/* ==========================================
+   BRAIN DUMP STAGING: MULTI-ASSIGNEE & QUICK DONE
+   ========================================== */
+.staging-card.is-quick-complete {
+    border-color: rgba(245, 158, 11, 0.45);
+    background: color-mix(in srgb, #f59e0b 5%, var(--card-bg));
+}
+
+.staging-quick-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 800;
+    color: #b45309;
+    background: rgba(245, 158, 11, 0.16);
+    border: 1px solid rgba(245, 158, 11, 0.35);
+    white-space: nowrap;
+}
+
+.staging-assignee-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+}
+
+.staging-assignee-label {
+    font-weight: 700;
+    color: var(--text-muted);
+    white-space: nowrap;
+}
+
+.staging-assignee-picker {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    flex: 1 1 200px;
+    min-width: 0;
+}
+
+.staging-assignee-chip {
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 4px 10px;
+    min-height: 28px;
+    border-radius: 999px;
+    border: 1px solid var(--border-color);
+    background: var(--bg-color);
+    color: var(--text-muted);
+    cursor: pointer;
+    transition: all 0.14s ease;
+    white-space: nowrap;
+    line-height: 1.2;
+}
+
+.staging-assignee-chip:hover {
+    border-color: var(--primary);
+    color: var(--text-main);
+}
+
+.staging-assignee-chip.is-active {
+    border-color: var(--primary);
+    background: color-mix(in srgb, var(--primary) 14%, var(--card-bg));
+    color: var(--primary);
+    font-weight: 800;
+}
+
+.staging-assignee-chip.is-group {
+    border-style: dashed;
+}
+
+.staging-assignee-chip.is-group.is-active {
+    border-style: solid;
+    border-color: #059669;
+    background: rgba(16, 185, 129, 0.14);
+    color: #059669;
+}
+
+.staging-assignee-chip.is-keep.is-active {
+    border-color: #2563eb;
+    background: rgba(37, 99, 235, 0.14);
+    color: #2563eb;
+}
+
+@media (max-width: 768px) {
+    .staging-assignee-chip {
+        min-height: 36px;
+        padding: 6px 12px;
+        font-size: 12px;
+    }
+}

@@ -935,7 +935,7 @@ function rebuildLastCompletedExcludingDate(routine, excludedDateKey, updatedComp
 }
 
 // Idempotent completion check-off & bidirectional Nipto point sync (or dismiss when awardPoints = false)
-export async function completeRoutineForDate(routineId, dateKey, awardPoints = true, overrideDoerUid = null, cascadeMeta = null) {
+export async function completeRoutineForDate(routineId, dateKey, awardPoints = true, overrideDoerUid = null, cascadeMeta = null, overridePoints = null) {
     const routine = state.routines?.find(r => r.uid === routineId);
     if (!routine || !dateKey) return false;
 
@@ -950,22 +950,38 @@ export async function completeRoutineForDate(routineId, dateKey, awardPoints = t
 
     inFlightRoutineOps.add(opKey);
     try {
-        let creditedUid = '';
-        let creditedName = 'User';
-        const overrideUser = overrideDoerUid ? ALL_USERS.find(u => u.uid === overrideDoerUid) : null;
-        if (overrideUser) {
-            creditedUid = overrideUser.uid;
+        const rawOverrideList = Array.isArray(overrideDoerUid)
+            ? overrideDoerUid
+            : (overrideDoerUid ? [overrideDoerUid] : []);
+        const resolvedOverrideUids = [];
+        const seenOverride = new Set();
+        rawOverrideList.forEach(entry => {
+            const matched = ALL_USERS.find(u => u.uid === entry || (u.name && u.name.toLowerCase() === String(entry || '').toLowerCase()));
+            const resolvedUid = matched ? matched.uid : (typeof entry === 'string' && entry.trim() ? entry.trim() : '');
+            if (resolvedUid && !seenOverride.has(resolvedUid)) {
+                seenOverride.add(resolvedUid);
+                resolvedOverrideUids.push(resolvedUid);
+            }
+        });
+
+        let creditedUids = [];
+        if (resolvedOverrideUids.length > 0) {
+            creditedUids = resolvedOverrideUids;
         } else if (routine.assignees && routine.assignees.length === 1) {
-            creditedUid = routine.assignees[0];
+            creditedUids = [routine.assignees[0]];
         } else {
-            creditedUid = state.activeUsers[0] || ALL_USERS[0].uid;
+            creditedUids = [state.activeUsers[0] || ALL_USERS[0].uid];
         }
-        const creditedUids = [creditedUid];
-        const userObj = overrideUser || ALL_USERS.find(u => u.uid === creditedUid);
-        if (userObj) creditedName = userObj.name;
+        const creditedUid = creditedUids[0];
+        const creditedNamesList = creditedUids
+            .map(uid => ALL_USERS.find(u => u.uid === uid)?.name)
+            .filter(Boolean);
+        const creditedName = creditedNamesList.length > 0 ? creditedNamesList.join(', ') : 'User';
 
         const nowIso = new Date().toISOString();
-        const routinePts = api.getRoutinePoints(routine);
+        const routinePts = (overridePoints !== null && overridePoints !== undefined && Number(overridePoints) > 0)
+            ? api.clampStep5Points(overridePoints, 5)
+            : api.getRoutinePoints(routine);
         const isChoreCascade = Boolean(cascadeMeta && cascadeMeta.completedByChore);
 
         if (isChoreCascade) {
@@ -1073,7 +1089,10 @@ export async function completeRoutineForDate(routineId, dateKey, awardPoints = t
             }
 
             if (loggedActivityUids.length === 0 && routinePts > 0) {
-                await api.awardAllowancePoints(creditedUid, routinePts);
+                const splitPts = Math.ceil(routinePts / Math.max(1, creditedUids.length));
+                for (const uid of creditedUids) {
+                    await api.awardAllowancePoints(uid, splitPts);
+                }
             }
         }
 
@@ -1082,6 +1101,7 @@ export async function completeRoutineForDate(routineId, dateKey, awardPoints = t
             dateKey: dateKey,
             completedAt: nowIso,
             completedByUid: creditedUid,
+            completedByUids: creditedUids,
             completedByName: creditedName,
             points: awardPoints ? routinePts : 0,
             withoutPoints: !awardPoints,
@@ -1139,6 +1159,7 @@ export async function completeRoutineForDate(routineId, dateKey, awardPoints = t
                 title: routine.name,
                 user: creditedName,
                 userUid: creditedUid,
+                userUids: creditedUids,
                 points: routinePts,
                 completedAt: nowIso,
                 dateKey: dateKey,
@@ -1204,10 +1225,16 @@ export async function undoRoutineForDate(routineId, dateKey, skipChoreCascade = 
                     await api.removeDailyCompletion('nipto_' + actUid, todayKeyNow);
                 }
             }
-        } else if (existing.withoutPoints === false && existing.completedByUid) {
+        } else if (existing.withoutPoints === false) {
             const ptsToRevoke = existing.points || api.getRoutinePoints(routine);
-            if (ptsToRevoke > 0) {
-                await api.revokeAllowancePoints(existing.completedByUid, ptsToRevoke);
+            const revokeUids = (Array.isArray(existing.completedByUids) && existing.completedByUids.length > 0)
+                ? existing.completedByUids.filter(Boolean)
+                : (existing.completedByUid ? [existing.completedByUid] : []);
+            if (ptsToRevoke > 0 && revokeUids.length > 0) {
+                const splitRevokePts = Math.ceil(ptsToRevoke / Math.max(1, revokeUids.length));
+                for (const uid of revokeUids) {
+                    await api.revokeAllowancePoints(uid, splitRevokePts);
+                }
             }
         }
 

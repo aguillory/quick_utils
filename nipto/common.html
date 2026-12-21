@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Unified Nipto Dashboard</title>
-    <link rel="stylesheet" href="css/nipto-shared.css?v=20261121b">
+    <link rel="stylesheet" href="css/nipto-shared.css?v=20261221b">
 </head>
 <body>
 
@@ -155,16 +155,20 @@
                         <span class="braindump-user-pill">Posting as: <strong id="brainDumpActiveUser">&mdash;</strong></span>
                     </div>
                     <p style="margin: 0 0 14px 0; font-size: 13px; color: var(--text-muted);">
-                        Type or dictate anything in plain English: add new chores or routines, brainstorm projects, update existing task details, change points, or cross off completed items.
+                        Type or dictate anything in plain English: log completed quick tasks for points, assign to multiple people or groups (&quot;the boys&quot;, &quot;the adults&quot;), add new chores or routines, update existing tasks, or cross off completed items.
                     </p>
 
                     <textarea id="brainDumpInput" rows="5" placeholder="Examples:
-- I need to order chicken feed (10 pts)
-- Devyn: fix tractor gate [Farm] 20 pts steps: 1. inspect hinge (5 pts), 2. weld bracket (15 pts)
+- I cleaned out the fridge for 15 points
+- The boys cleaned the garage for 20 pts
+- DJ and Ayden: sweep porch [Home] 10 pts
+- The adults: plan weekend trip [General]
 - Create category Garden and add plant tomatoes (10 pts)" style="width: 100%; padding: 12px; border-radius: 8px; border: 1px solid var(--border-color); background: var(--bg-color); color: var(--text-main); font-family: inherit; font-size: 14px; box-sizing: border-box; resize: vertical;"></textarea>
 
                     <div class="braindump-hint-bar" aria-label="Brain Dump syntax hints">
                         <span class="braindump-hint-label">Click to insert:</span>
+                        <button type="button" class="braindump-hint-chip" onclick="insertBrainDumpHint('I finished ... for 15 pts')">&#x26A1; Quick Done: &quot;I did ... for 15 pts&quot;</button>
+                        <button type="button" class="braindump-hint-chip" onclick="insertBrainDumpHint('the boys: ')">&#x1F465; Groups: &quot;the boys&quot; / &quot;the adults&quot;</button>
                         <button type="button" class="braindump-hint-chip" onclick="insertBrainDumpHint('I need to ')">&#x1F464; Who: &quot;Devyn:&quot; or &quot;I need to...&quot;</button>
                         <button type="button" class="braindump-hint-chip" onclick="insertBrainDumpHint(' 15 pts')">&#x2B50; Points: &quot;15 pts&quot; (steps of 5)</button>
                         <button type="button" class="braindump-hint-chip" onclick="insertBrainDumpHint(' [Farm]')">&#x1F4C1; Category: &quot;[Farm]&quot; or &quot;create category Garden&quot;</button>
@@ -811,7 +815,7 @@
     <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js"></script>
     <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js"></script>
     <script src="js/firebase-config.js"></script>
-    <script type="module" src="js/dashboard.js?v=20261121b"></script>
+    <script type="module" src="js/dashboard.js?v=20261221b"></script>
 
 </body>
 </html>

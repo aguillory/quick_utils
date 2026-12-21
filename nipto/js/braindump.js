@@ -94,47 +94,65 @@ function updateGeminiLogNonBlocking(logDocId, patch) {
 }
 
 const BRAINDUMP_UNIFIED_INSTRUCTION = `You are an expert AI task manager for a household chore system.
-You are given CURRENT_LOGGED_IN_USER, AVAILABLE_USERS, AVAILABLE_CATEGORIES, a JSON array of CURRENT_TASKS, and an unstructured natural language BRAIN DUMP / RAMBLE from the user.
+You are given CURRENT_LOGGED_IN_USER, AVAILABLE_USERS, USER_GROUPS, AVAILABLE_CATEGORIES, a JSON array of CURRENT_TASKS (containing open "todo" items, "routine" items, and repeatable "nipto_chore" catalog items), and an unstructured natural language BRAIN DUMP / RAMBLE from the user.
 Analyze every mentioned item in the ramble against CURRENT_TASKS and output a JSON array of operations:
 [
   {
-    "action": "create" | "update" | "complete" | "delete" | "create_category",
-    "id": "matched_task_id_if_updating_completing_or_deleting (null for create or create_category)",
-    "type": "todo" | "routine" | "project",
+    "action": "create" | "quick_complete" | "update" | "complete" | "delete" | "create_category",
+    "id": "matched_task_id_if_updating_completing_or_deleting (null for create, quick_complete, or create_category)",
+    "type": "todo" | "routine" | "project" | "nipto_chore",
     "title": "Task title (or new category name when action is create_category)",
     "description": "Any extra notes, context, or instructions mentioned (empty string if none; null on update if unchanged)",
     "subtasks": [{"name": "Subtask step 1", "points": 5}, {"name": "Subtask step 2", "points": 10}],
-    "assignee": "One of AVAILABLE_USERS or 'Anyone' (or null on update/complete if not specified)",
-    "category": "Any category from AVAILABLE_CATEGORIES, OR a new concise Title-Case category name when the user asks to create/use a new category",
-    "points": 5,
+    "assignees": ["One or more names from AVAILABLE_USERS (e.g. [\"DJ\", \"Ayden\"]), [] for Anyone, or null on update/complete if not specified"],
+    "category": "Any category from AVAILABLE_CATEGORIES, 'Quick Add' when action is quick_complete, OR a new concise Title-Case category name when the user asks to create/use a new category",
+    "points": "Multiple of 5 from 5 to 100 (or null on update/complete when the user did NOT mention a point amount)",
     "priority": "high" | "medium" | "low",
     "frictionTag": "" | "quick" | "low_brain" | "deep_focus",
     "schedule": {"type": "daily"|"weekly", "daysOfWeek": [0,1,2,3,4,5,6], "timeOfDay": "Morning"|"Afternoon"|"Evening"|"Anytime", "points": 5},
-    "reason": "Short summary of why this action was proposed (e.g. 'New To-Do with 3 steps', 'New custom category', 'Increased points to 10', 'Marked completed')"
+    "reason": "Short summary of why this action was proposed (e.g. 'New To-Do with 3 steps', 'Quick task - create & award 15 pts', 'Matched Nipto chore (override 15 pts)', 'New custom category', 'Increased points to 10', 'Marked completed')"
   }
 ]
 
 Action Rules:
+- Group Aliases & Multi-Assignee Rules:
+  - "the boys" / "boys" -> ["DJ", "Ayden"]
+  - "the adults" / "adults" -> ["Alyssa", "Kenny", "Carrina", "Devyn"]
+  - Always emit "assignees" as a JSON array of canonical user names from AVAILABLE_USERS (never put "Anyone" inside the array — use [] for Anyone).
+  - Support combining pronouns, individuals, and groups (e.g. "me and Devyn" -> [CURRENT_LOGGED_IN_USER, "Devyn"]; "Alyssa and the boys" -> ["Alyssa", "DJ", "Ayden"]).
 - First-Person Pronoun Resolution:
-  - When CURRENT_LOGGED_IN_USER is a specific user (not "Anyone (Together Mode)"), first-person pronouns ("I", "me", "my", "myself", "I need to...", "assign to me", "I finished...") MUST set "assignee" to CURRENT_LOGGED_IN_USER.
-  - When CURRENT_LOGGED_IN_USER is "Anyone (Together Mode)", first-person pronouns map "assignee" to "Anyone".
-  - On "create", if no person or first-person pronoun is mentioned, default "assignee" to "Anyone".
+  - When CURRENT_LOGGED_IN_USER is a specific user (not "Anyone (Together Mode)"), first-person pronouns ("I", "me", "my", "myself", "I did...", "I finished...", "I need to...", "assign to me", "give me...") map to [CURRENT_LOGGED_IN_USER].
+  - When CURRENT_LOGGED_IN_USER is "Anyone (Together Mode)", first-person pronouns map to [].
+  - On "create", if no person, group, or first-person pronoun is mentioned, default "assignees" to [].
 - Category Creation & Assignment:
   - When the user asks to create a category AND create or move tasks into it, set "category": "<NewCategory>" directly on those "create" or "update" task operations — do NOT emit a dummy task named "Create category <NewCategory>".
-  - When the user asks ONLY to create a category with no tasks mentioned, emit {"action": "create_category", "id": null, "type": "todo", "title": "<NewCategory>", "category": "<NewCategory>", "reason": "New custom category"}.
-  - Otherwise choose the best category from AVAILABLE_CATEGORIES.
-- "create": Brand new items not matching any existing task.
+  - When the user asks ONLY to create a category with no tasks mentioned, emit {"action": "create_category", "id": null, "type": "todo", "title": "<NewCategory>", "category": "<NewCategory>", "assignees": [], "reason": "New custom category"}.
+  - Otherwise choose the best category from AVAILABLE_CATEGORIES (except "quick_complete", which always uses "Quick Add").
+- Matching Completed Items ("complete" vs. "quick_complete"):
+  - Whenever the user reports something they or someone else ALREADY DID / COMPLETED (e.g. "I unloaded the dishwasher", "DJ mowed the lawn for 20 pts", "the boys cleaned the garage for 20 points", "I cleaned out the fridge for 15 points"):
+    1. FIRST check CURRENT_TASKS for a matching open "todo", "routine", OR repeatable "nipto_chore" (accounting for past vs. present tense and articles, e.g. "unloaded the dishwasher" -> "Unload dishwasher", "mowed the grass" -> "Mow lawn").
+    2. Precedence if multiple items share a similar name: open "todo" first, "routine" second, "nipto_chore" third.
+    3. If a match exists (and the user did NOT explicitly say "quick task" / "quick add"), emit "action": "complete" with the matched item's exact "id" and "type".
+    4. For "points" on "complete": if the user explicitly mentioned a point amount in the brain dump (even if different from CURRENT_TASKS), ALWAYS output the user's brain dump amount (multiple of 5 from 5 to 100). If the user did NOT mention a point amount for that item, set "points": null so the existing item's points are preserved.
+    5. ONLY if NO matching "todo", "routine", or "nipto_chore" exists in CURRENT_TASKS (or the user explicitly asks to log a quick task / quick add), emit "action": "quick_complete" with "id": null, "type": "todo", "category": "Quick Add", "subtasks": [], "points" set to the requested multiple of 5 (default 5 if unspecified), and "assignees" set to the person(s) who did it.
+  - Shared vs. per-person points for completions:
+    - If multiple people did ONE task together for a shared total (e.g. "the boys cleaned the garage for 20 points"), emit ONE operation with "assignees": ["DJ", "Ayden"] and "points": 20 (points split across doers).
+    - If the user says people "each" did something or "each get X points" (e.g. "the boys each get 10 pts for cleaning their rooms"), emit a separate operation per person so each receives the full X points.
+- Nipto Catalog Chore Guard ("nipto_chore"):
+  - Items with "type": "nipto_chore" are repeatable catalog chores from Nipto. ONLY match them with "action": "complete" when someone already completed that chore.
+  - NEVER emit "update" or "delete" for a "nipto_chore". If someone asks to assign or schedule a future chore, emit "action": "create" with "type": "todo".
+- "create": Brand new open items not matching any existing open todo/routine.
   - subtasks: If the task/project has multiple steps, components, or instructions, output an array of objects {"name": "...", "points": 5..100 step 5} (default points: 5 per subtask). When subtasks is non-empty, set parent points = 0 (points are awarded per subtask).
   - type: "routine" for recurring/scheduled chores (e.g. daily animal feedings, weekly trash), "project" for big ideas/someday items, "todo" for actionable one-off tasks (default).
   - For daily routines (every day, animal feeding/watering), set schedule.type = "daily" and daysOfWeek = [0,1,2,3,4,5,6]. Only set schedule.type = "weekly" when specific days of the week (1 to 6 days) are explicitly requested.
   - points: Must ALWAYS be a multiple of 5 from 5 to 100 (5, 10, 15, ..., 100). Default to 5 if not specified; set parent points to 0 ONLY when subtasks is non-empty.
   - priority: Default to "low" when type is "project" unless the user explicitly asks for medium/high urgency; otherwise default to "medium".
   - frictionTag: "" (standard), "quick" (<5m), "low_brain", or "deep_focus".
-- "update": The user wants to modify fields on an existing task (e.g. change category, change points, add subtasks, move to projects, edit title, set priority, or change schedule). Match its exact id in CURRENT_TASKS.
-  - On "update", set "assignee": null unless the user explicitly asked to assign or reassign the task.
+- "update": The user wants to modify fields on an existing open todo/routine/project (e.g. change category, change points, add subtasks, move to projects, edit title, set priority, or change schedule). Match its exact id in CURRENT_TASKS.
+  - On "update", set "assignees": null unless the user explicitly asked to assign or reassign the task.
+  - On "update", set "points": null unless the user explicitly mentioned a new point amount.
   - On "update", set "subtasks": null unless the user explicitly asked to add, edit, or replace subtasks.
-- "complete": The user mentioned crossing off, finishing, or completing an existing task. Match its exact id. Set "assignee" to the user who completed it (or CURRENT_LOGGED_IN_USER for "I finished..."), or null if unspecified.
-- "delete": The user explicitly asked to delete or remove an existing task. Match its exact id.
+- "delete": The user explicitly asked to delete or remove an existing todo/routine/project. Match its exact id.
 Output pure JSON array only.`;
 
 // Queries the Google AI Studio API for all eligible free-tier text generation models, ranked best-first
@@ -412,17 +430,196 @@ export function insertBrainDumpHint(snippet) {
     }
 }
 
-function normalizeStagingAssignee(rawAssignee, selfUserName) {
-    if (rawAssignee === null || rawAssignee === undefined) return null;
-    const str = String(rawAssignee).trim();
-    if (!str) return null;
-    const lower = str.toLowerCase();
-    if (['i', 'me', 'my', 'myself', 'current_user', 'current user'].includes(lower)) {
-        return selfUserName || 'Anyone';
+const QUICK_ADD_CATEGORY = '\u26A1 Quick Add';
+const USER_GROUP_ALIASES = {
+    boys: ['DJ', 'Ayden'],
+    adults: ['Alyssa', 'Kenny', 'Carrina', 'Devyn']
+};
+
+function expandUserGroupMembers(groupKey) {
+    const rawMembers = USER_GROUP_ALIASES[groupKey] || [];
+    const resolved = [];
+    const seen = new Set();
+    for (const memberName of rawMembers) {
+        const matched = ALL_USERS.find(u => u.name && u.name.toLowerCase() === memberName.toLowerCase());
+        const canonical = matched ? matched.name : memberName;
+        const lower = canonical.toLowerCase();
+        if (!seen.has(lower)) {
+            seen.add(lower);
+            resolved.push(canonical);
+        }
     }
-    if (lower === 'anyone' || lower === 'everyone' || lower === 'unassigned') return 'Anyone';
-    const matchedUser = ALL_USERS.find(u => (u.name && u.name.toLowerCase() === lower) || u.uid === str);
-    return matchedUser ? matchedUser.name : str;
+    return resolved;
+}
+
+function normalizeStagingAssignees(rawAssignees, selfUserName) {
+    if (rawAssignees === null || rawAssignees === undefined) return null;
+
+    const rawList = Array.isArray(rawAssignees) ? rawAssignees : [rawAssignees];
+    const resolved = [];
+    const seen = new Set();
+
+    const pushUnique = (name) => {
+        if (!name) return;
+        const clean = String(name).trim();
+        if (!clean) return;
+        const lower = clean.toLowerCase();
+        if (lower === 'anyone') return;
+        if (!seen.has(lower)) {
+            seen.add(lower);
+            resolved.push(clean);
+        }
+    };
+
+    for (const entry of rawList) {
+        if (entry === null || entry === undefined) continue;
+        const str = String(entry).trim();
+        if (!str) continue;
+
+        const parts = str
+            .split(/\s*(?:,|&|\/|\band\b)\s*/i)
+            .map(p => p.trim())
+            .filter(Boolean);
+
+        for (const token of parts) {
+            const lower = token.toLowerCase();
+            if (['the boys', 'boys', 'the kids', 'kids'].includes(lower)) {
+                expandUserGroupMembers('boys').forEach(pushUnique);
+            } else if (['the adults', 'adults', 'grownups', 'grown-ups', 'parents'].includes(lower)) {
+                expandUserGroupMembers('adults').forEach(pushUnique);
+            } else if (['i', 'me', 'my', 'myself', 'current_user', 'current user'].includes(lower)) {
+                if (selfUserName && selfUserName !== 'Anyone') {
+                    pushUnique(selfUserName);
+                }
+            } else if (['anyone', 'everyone', 'unassigned', 'all', 'the family', 'family'].includes(lower)) {
+                continue;
+            } else {
+                const matchedUser = ALL_USERS.find(u =>
+                    (u.name && u.name.toLowerCase() === lower) || u.uid === token
+                );
+                if (matchedUser) {
+                    pushUnique(matchedUser.name);
+                }
+            }
+        }
+    }
+
+    return resolved;
+}
+
+function resolveStagingAssigneeUids(item) {
+    const names = Array.isArray(item?.assignees) ? item.assignees : [];
+    const uids = [];
+    const seen = new Set();
+    for (const name of names) {
+        const clean = String(name || '').trim();
+        if (!clean || clean.toLowerCase() === 'anyone') continue;
+        const matched = ALL_USERS.find(u =>
+            (u.name && u.name.toLowerCase() === clean.toLowerCase()) || u.uid === clean
+        );
+        if (matched && !seen.has(matched.uid)) {
+            seen.add(matched.uid);
+            uids.push(matched.uid);
+        }
+    }
+    return uids;
+}
+
+function formatStagingAssigneesSummary(item) {
+    if (item?.keepExistingAssignees) {
+        return item.existingAssigneesLabel || 'Keep Current';
+    }
+    if (Array.isArray(item?.assignees) && item.assignees.length > 0) {
+        return item.assignees.join(', ');
+    }
+    return 'Anyone';
+}
+
+const VERB_IRREGULAR_MAP = {
+    took: 'take',
+    swept: 'sweep',
+    fed: 'feed',
+    made: 'make',
+    did: 'do',
+    ran: 'run',
+    put: 'put',
+    cleaned: 'clean',
+    vacuumed: 'vacuum',
+    mowed: 'mow',
+    washed: 'wash',
+    folded: 'fold',
+    unloaded: 'unload',
+    loaded: 'load',
+    watered: 'water',
+    dusted: 'dust',
+    wiped: 'wipe',
+    mopped: 'mop',
+    emptied: 'empty',
+    tidied: 'tidy',
+    carried: 'carry',
+    organized: 'organize',
+    scrubbed: 'scrub',
+    raked: 'rake',
+    trashed: 'trash',
+    baked: 'bake'
+};
+const VERB_CANONICAL_SET = new Set(Object.values(VERB_IRREGULAR_MAP));
+const MATCH_STOP_WORDS = new Set(['the', 'a', 'an']);
+
+function canonicalizeChoreMatchKey(str) {
+    const cleaned = String(str || '')
+        .toLowerCase()
+        .replace(/[\u2018\u2019]/g, "'")
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .trim();
+    if (!cleaned) return '';
+    const tokens = cleaned
+        .split(/\s+/)
+        .filter(t => t && !MATCH_STOP_WORDS.has(t))
+        .map(w => {
+            if (Object.prototype.hasOwnProperty.call(VERB_IRREGULAR_MAP, w)) {
+                return VERB_IRREGULAR_MAP[w];
+            }
+            if (VERB_CANONICAL_SET.has(w)) {
+                return w;
+            }
+            if (w.length > 4 && w.endsWith('ied')) {
+                return w.slice(0, -3) + 'y';
+            }
+            const doubledEdMatch = w.match(/^(.+)(pp|bb|nn|mm|gg|dd|tt)ed$/);
+            if (doubledEdMatch) {
+                return doubledEdMatch[1] + doubledEdMatch[2][0];
+            }
+            if (w.length >= 5 && w.endsWith('ed')) {
+                return w.slice(0, -2);
+            }
+            if (w.length >= 4 && w.endsWith('e')) {
+                return w.slice(0, -1);
+            }
+            return w;
+        });
+    return tokens.join(' ');
+}
+
+function findExistingItemForCompletion(rawTitle, activeTodos = [], activeRoutines = [], niptoChores = []) {
+    const normTitle = normalizeChoreTitle(rawTitle);
+    const canonKey = canonicalizeChoreMatchKey(rawTitle);
+    if (!normTitle && !canonKey) return null;
+
+    const pools = [activeTodos, activeRoutines, niptoChores];
+    if (normTitle) {
+        for (const pool of pools) {
+            const exact = pool.find(t => normalizeChoreTitle(t.title) === normTitle);
+            if (exact) return exact;
+        }
+    }
+    if (canonKey) {
+        for (const pool of pools) {
+            const fuzzy = pool.find(t => canonicalizeChoreMatchKey(t.title) === canonKey);
+            if (fuzzy) return fuzzy;
+        }
+    }
+    return null;
 }
 
 export async function parseWithGemini() {
@@ -482,12 +679,31 @@ export async function parseWithGemini() {
         description: ''
     }));
 
-    const tasksContext = [...activeTodos, ...activeRoutines];
+    const niptoChores = (state.tasks || [])
+        .filter(t => t && t.uid && t.name && !api.isGenericAssignedTask(t) && !isInternalLockedCategory(t.category || 'General'))
+        .map(t => ({
+            id: t.uid,
+            title: t.name,
+            type: 'nipto_chore',
+            category: t.category || 'General',
+            points: Number(t.value) > 0 ? Number(t.value) : 5,
+            priority: 'medium',
+            assignees: ['Anyone'],
+            schedule: null,
+            description: ''
+        }));
+
+    const nonNiptoContext = [...activeTodos, ...activeRoutines];
+    const tasksContext = [...activeTodos, ...activeRoutines, ...niptoChores];
     const actor = getCurrentActorContext();
     const currentLoggedInUser = actor.activeUserObj ? actor.activeUserObj.name : 'Anyone (Together Mode)';
     const selfUserName = actor.activeUserObj ? actor.activeUserObj.name : 'Anyone';
-    const availableUsers = [...ALL_USERS.map(u => u.name), 'Anyone'];
+    const availableUsers = ALL_USERS.map(u => u.name);
     const availableCategories = getEligibleTaskCategories();
+    const userGroupsMap = {
+        'the boys': expandUserGroupMembers('boys'),
+        'the adults': expandUserGroupMembers('adults')
+    };
 
     let configuredModel = (state.integrationsConfig?.geminiModel || DEFAULT_GEMINI_MODEL).trim();
     if (!configuredModel || /(carbon|neon|argon|pro|ultra|genie|2\.5)/i.test(configuredModel)) {
@@ -505,6 +721,7 @@ export async function parseWithGemini() {
 
     const payloadText = `CURRENT_LOGGED_IN_USER: ${currentLoggedInUser}
 AVAILABLE_USERS: ${JSON.stringify(availableUsers)}
+USER_GROUPS: ${JSON.stringify(userGroupsMap)}
 AVAILABLE_CATEGORIES: ${JSON.stringify(availableCategories)}
 
 CURRENT_TASKS:
@@ -597,32 +814,73 @@ USER BRAIN DUMP / RAMBLE:
             (state.categoryConfig?.hiddenCategories || []).map(c => String(c || '').trim().toLowerCase()).filter(Boolean)
         );
 
+        const forceQuickAddOnly = /\bquick\s+(?:task|add|chore)\b/i.test(text);
+        const mentionedFiveInText = /\b(?:5|five)\s*(?:pts?|points?)\b/i.test(text);
+
         state.brainDumpStaging = cleanedOperations.map((item, idx) => {
-            let current = item.id ? tasksContext.find(t => t.id === item.id) : null;
+            const rawAction = String(item.action || '').trim().toLowerCase();
+            const isCompletionIntent = rawAction === 'complete' || rawAction === 'quick_complete';
+
+            let current = null;
             let matchedByTitle = false;
-            if (!current && item.action !== 'create_category' && item.title) {
-                const normTitle = normalizeChoreTitle(item.title);
-                const itemIsRoutine = item.type === 'routine';
-                const matched = normTitle
-                    ? tasksContext.find(t => normalizeChoreTitle(t.title) === normTitle && (t.type === 'routine') === itemIsRoutine)
-                    : null;
-                if (matched) {
-                    current = matched;
-                    item.id = matched.id;
-                    matchedByTitle = true;
+            let action = ['create', 'quick_complete', 'update', 'complete', 'delete', 'create_category'].includes(rawAction)
+                ? rawAction
+                : 'create';
+
+            if (isCompletionIntent) {
+                current = item.id ? tasksContext.find(t => t.id === item.id) : null;
+                if (!current && !forceQuickAddOnly && item.title) {
+                    const matched = findExistingItemForCompletion(item.title, activeTodos, activeRoutines, niptoChores);
+                    if (matched) {
+                        current = matched;
+                        item.id = matched.id;
+                        matchedByTitle = true;
+                    }
+                }
+                if (current && !(forceQuickAddOnly && rawAction === 'quick_complete')) {
+                    action = 'complete';
+                } else {
+                    current = null;
+                    item.id = null;
+                    action = 'quick_complete';
+                }
+            } else if (rawAction !== 'create_category') {
+                const candidateById = item.id ? nonNiptoContext.find(t => t.id === item.id) : null;
+                const matchedNiptoById = (!candidateById && item.id) ? niptoChores.find(t => t.id === item.id) : null;
+                if (candidateById) {
+                    current = candidateById;
+                } else if (matchedNiptoById) {
+                    item.id = null;
+                    if (action === 'update') {
+                        action = 'create';
+                        item.type = 'todo';
+                    }
+                }
+                if (!current && item.title) {
+                    const normTitle = normalizeChoreTitle(item.title);
+                    const itemIsRoutine = item.type === 'routine';
+                    const matched = normTitle
+                        ? nonNiptoContext.find(t => normalizeChoreTitle(t.title) === normTitle && (t.type === 'routine') === itemIsRoutine)
+                        : null;
+                    if (matched) {
+                        current = matched;
+                        item.id = matched.id;
+                        matchedByTitle = true;
+                    }
+                }
+                if (!['create', 'update', 'delete'].includes(rawAction)) {
+                    action = current ? 'update' : 'create';
+                }
+                if (matchedByTitle && action !== 'delete') {
+                    action = 'update';
                 }
             }
 
-            const rawTodo = item.id ? (state.todoTasksData || []).find(t => t.id === item.id) : null;
-            const rawRoutine = item.id ? (state.routines || []).find(r => r.uid === item.id) : null;
+            const isQuickComplete = action === 'quick_complete';
+            const isNiptoChore = !isQuickComplete && Boolean(current && current.type === 'nipto_chore');
+            const rawTodo = (!isQuickComplete && !isNiptoChore && item.id) ? (state.todoTasksData || []).find(t => t.id === item.id) : null;
+            const rawRoutine = (!isQuickComplete && !isNiptoChore && item.id) ? (state.routines || []).find(r => r.uid === item.id) : null;
             const rawDoc = rawTodo || rawRoutine;
-
-            let action = ['create', 'update', 'complete', 'delete', 'create_category'].includes(item.action)
-                ? item.action
-                : (current ? 'update' : 'create');
-            if (matchedByTitle && action !== 'complete' && action !== 'delete') {
-                action = 'update';
-            }
 
             if (action === 'create_category') {
                 const newCatName = (item.category || item.title || '').trim();
@@ -635,11 +893,16 @@ USER BRAIN DUMP / RAMBLE:
                     title: newCatName || 'New Category',
                     description: '',
                     subtasks: [],
-                    assignee: 'Anyone',
+                    assignees: [],
+                    keepExistingAssignees: false,
+                    existingAssigneeUids: [],
+                    existingAssigneesLabel: 'Anyone',
                     category: newCatName || 'Home',
                     isExplicitCategoryCreate: true,
                     points: 0,
                     _prevPoints: 5,
+                    pointsOverridden: false,
+                    nativePoints: 0,
                     priority: 'medium',
                     priorityTouched: false,
                     frictionTag: '',
@@ -649,13 +912,17 @@ USER BRAIN DUMP / RAMBLE:
                 };
             }
 
-            const itemType = ['todo', 'project', 'routine'].includes(item.type)
-                ? item.type
-                : (current ? current.type : (item.targetType === 'routine' ? 'routine' : 'todo'));
+            const itemType = isQuickComplete
+                ? 'todo'
+                : (isNiptoChore
+                    ? 'nipto_chore'
+                    : (['todo', 'project', 'routine'].includes(item.type)
+                        ? item.type
+                        : (current ? current.type : (item.targetType === 'routine' ? 'routine' : 'todo'))));
 
-            const existingSubs = (rawTodo && Array.isArray(rawTodo.subTasks))
+            const existingSubs = (!isQuickComplete && !isNiptoChore && rawTodo && Array.isArray(rawTodo.subTasks))
                 ? rawTodo.subTasks
-                : ((current && Array.isArray(current.subtasks)) ? current.subtasks : []);
+                : ((!isQuickComplete && !isNiptoChore && current && Array.isArray(current.subtasks)) ? current.subtasks : []);
 
             const normalizeSubItem = (s) => {
                 const subName = (typeof s === 'string' ? s : (s?.name || s?.text || '')).trim();
@@ -675,19 +942,21 @@ USER BRAIN DUMP / RAMBLE:
             };
 
             let subtasks = [];
-            if (Array.isArray(item.subtasks) && item.subtasks.length > 0) {
-                subtasks = item.subtasks.map(normalizeSubItem).filter(Boolean);
-            } else if (action === 'update' && existingSubs.length > 0) {
-                subtasks = existingSubs.map(normalizeSubItem).filter(Boolean);
-            } else if (Array.isArray(item.subtasks)) {
-                subtasks = item.subtasks.map(normalizeSubItem).filter(Boolean);
-            } else if (existingSubs.length > 0) {
-                subtasks = existingSubs.map(normalizeSubItem).filter(Boolean);
+            if (!isQuickComplete && !isNiptoChore) {
+                if (Array.isArray(item.subtasks) && item.subtasks.length > 0) {
+                    subtasks = item.subtasks.map(normalizeSubItem).filter(Boolean);
+                } else if (action === 'update' && existingSubs.length > 0) {
+                    subtasks = existingSubs.map(normalizeSubItem).filter(Boolean);
+                } else if (Array.isArray(item.subtasks)) {
+                    subtasks = item.subtasks.map(normalizeSubItem).filter(Boolean);
+                } else if (existingSubs.length > 0) {
+                    subtasks = existingSubs.map(normalizeSubItem).filter(Boolean);
+                }
             }
 
             // Normalize routine schedule cleanly
             let normalizedSched = null;
-            if (itemType === 'routine') {
+            if (!isQuickComplete && !isNiptoChore && itemType === 'routine') {
                 const rawSched = item.schedule;
                 if (rawSched && typeof rawSched === 'object') {
                     const rawDays = Array.isArray(rawSched.daysOfWeek)
@@ -707,76 +976,146 @@ USER BRAIN DUMP / RAMBLE:
                 }
             }
 
-            const existingAssigneeUids = Array.isArray(rawDoc?.assignees)
+            const existingAssigneeUids = (!isNiptoChore && Array.isArray(rawDoc?.assignees))
                 ? rawDoc.assignees.map(a => String(a || '').trim()).filter(Boolean)
                 : [];
             const existingAssigneesLabel = existingAssigneeUids.length > 0
                 ? mapUidsToNames(existingAssigneeUids).join(' & ')
                 : 'Anyone';
 
-            const normAssignee = normalizeStagingAssignee(item.assignee, selfUserName);
-            let finalAssignee = 'Anyone';
+            const rawAssInput = item.assignees !== undefined ? item.assignees : item.assignee;
+            const normAssignees = normalizeStagingAssignees(rawAssInput, selfUserName);
+            let finalAssignees = [];
+            let keepExistingAssignees = false;
+
             if (action === 'update') {
-                if (normAssignee === null && existingAssigneeUids.length > 0) {
-                    finalAssignee = '__KEEP__';
+                if (normAssignees === null && existingAssigneeUids.length > 0) {
+                    keepExistingAssignees = true;
+                    finalAssignees = mapUidsToNames(existingAssigneeUids).filter(n => n !== 'Anyone');
                 } else {
-                    finalAssignee = normAssignee || 'Anyone';
+                    keepExistingAssignees = false;
+                    finalAssignees = normAssignees || [];
+                }
+            } else if (isQuickComplete || action === 'complete') {
+                keepExistingAssignees = false;
+                if (Array.isArray(normAssignees) && normAssignees.length > 0) {
+                    finalAssignees = normAssignees;
+                } else if (selfUserName && selfUserName !== 'Anyone') {
+                    finalAssignees = [selfUserName];
+                } else if (Array.isArray(state.activeUsers) && state.activeUsers.length > 0) {
+                    finalAssignees = mapUidsToNames(state.activeUsers).filter(n => n !== 'Anyone');
+                } else {
+                    finalAssignees = [];
                 }
             } else {
-                finalAssignee = normAssignee || 'Anyone';
+                keepExistingAssignees = false;
+                finalAssignees = normAssignees || [];
             }
 
-            const rawProposedCat = (item.category || (current ? current.category : 'Home') || 'Home').trim();
-            const proposedLower = rawProposedCat.toLowerCase();
-            const escapedCat = rawProposedCat.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-            const userMentionedCat = Boolean(rawProposedCat && new RegExp(`\\b${escapedCat}\\b`, 'i').test(text));
-            const isHiddenOrNipto = hiddenCatsLower.has(proposedLower) || niptoOnlyLower.has(proposedLower);
-            let catVal = rawProposedCat || 'Home';
+            let catVal = 'Home';
             let isExplicitCategoryCreate = false;
+            if (isQuickComplete) {
+                catVal = QUICK_ADD_CATEGORY;
+                isExplicitCategoryCreate = false;
+            } else if (isNiptoChore) {
+                catVal = (current && current.category) ? current.category : 'General';
+                isExplicitCategoryCreate = false;
+            } else {
+                const rawProposedCat = (item.category || (current ? current.category : 'Home') || 'Home').trim();
+                const proposedLower = rawProposedCat.toLowerCase();
+                const escapedCat = rawProposedCat.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                const userMentionedCat = Boolean(rawProposedCat && new RegExp(`\\b${escapedCat}\\b`, 'i').test(text));
+                const isHiddenOrNipto = hiddenCatsLower.has(proposedLower) || niptoOnlyLower.has(proposedLower);
+                catVal = rawProposedCat || 'Home';
 
-            if (isInternalLockedCategory(catVal)) {
-                catVal = (current && isCategoryVisibleForTasks(current.category)) ? current.category : 'Home';
-            } else if (isHiddenOrNipto && !userMentionedCat && !(current && current.category && current.category.toLowerCase() === proposedLower)) {
-                catVal = (current && isCategoryVisibleForTasks(current.category)) ? current.category : 'Home';
-            } else if (userMentionedCat || !availableCategories.some(c => c.toLowerCase() === proposedLower)) {
-                isExplicitCategoryCreate = Boolean(
-                    action === 'create' || action === 'update'
-                ) && !availableCategories.some(c => c.toLowerCase() === proposedLower);
+                if (isInternalLockedCategory(catVal)) {
+                    catVal = (current && isCategoryVisibleForTasks(current.category)) ? current.category : 'Home';
+                } else if (isHiddenOrNipto && !userMentionedCat && !(current && current.category && current.category.toLowerCase() === proposedLower)) {
+                    catVal = (current && isCategoryVisibleForTasks(current.category)) ? current.category : 'Home';
+                } else if (userMentionedCat || !availableCategories.some(c => c.toLowerCase() === proposedLower)) {
+                    isExplicitCategoryCreate = Boolean(
+                        action === 'create' || action === 'update'
+                    ) && !availableCategories.some(c => c.toLowerCase() === proposedLower);
+                }
             }
 
-            const isContainer = itemType !== 'routine' && subtasks.length > 0;
-            const resolvedPoints = isContainer
-                ? 0
-                : api.clampStep5Points(item.points !== undefined && item.points !== null ? item.points : (current ? current.points : 5), 5);
+            const isContainer = !isQuickComplete && !isNiptoChore && itemType !== 'routine' && subtasks.length > 0;
+            const rawPtsNum = (item.points !== null && item.points !== undefined && item.points !== '') ? Number(item.points) : NaN;
+            let resolvedPoints = 5;
+            let pointsOverridden = false;
+            const nativePoints = current ? (Number(current.points) > 0 ? Number(current.points) : 5) : 0;
+
+            if (current && (action === 'complete' || action === 'update')) {
+                const isUnmentionedDefaultFive = rawPtsNum === 5 && Number(current.points) !== 5 && !mentionedFiveInText;
+                const hasExplicitBrainDumpPts = Number.isFinite(rawPtsNum) && rawPtsNum > 0 && !isUnmentionedDefaultFive;
+                if (isNiptoChore) {
+                    resolvedPoints = hasExplicitBrainDumpPts ? api.clampStep5Points(rawPtsNum, 5) : nativePoints;
+                    pointsOverridden = hasExplicitBrainDumpPts && resolvedPoints !== nativePoints;
+                } else if (isContainer) {
+                    if (action === 'complete' && hasExplicitBrainDumpPts) {
+                        resolvedPoints = api.clampStep5Points(rawPtsNum, 5);
+                        pointsOverridden = true;
+                    } else {
+                        resolvedPoints = 0;
+                        pointsOverridden = false;
+                    }
+                } else {
+                    const curPts = api.clampStep5Points(current.points, 5);
+                    resolvedPoints = hasExplicitBrainDumpPts ? api.clampStep5Points(rawPtsNum, 5) : curPts;
+                    pointsOverridden = hasExplicitBrainDumpPts && resolvedPoints !== curPts;
+                }
+            } else if (isQuickComplete) {
+                resolvedPoints = api.clampStep5Points(item.points, 5);
+            } else {
+                resolvedPoints = isContainer ? 0 : api.clampStep5Points(item.points, 5);
+            }
+
             const defaultPri = itemType === 'project' ? 'low' : 'medium';
-            const resolvedPri = ['high', 'medium', 'low'].includes(item.priority)
-                ? item.priority
-                : (current ? current.priority : defaultPri);
+            const resolvedPri = (isQuickComplete || isNiptoChore)
+                ? 'medium'
+                : (['high', 'medium', 'low'].includes(item.priority)
+                    ? item.priority
+                    : (current ? current.priority : defaultPri));
+            const resolvedFriction = isQuickComplete ? (item.frictionTag || 'quick') : (item.frictionTag || '');
+            const defaultReason = isQuickComplete
+                ? 'Quick task \u2014 create & award points'
+                : (isNiptoChore
+                    ? (pointsOverridden ? `Matched Nipto chore (override ${resolvedPoints} pts)` : 'Matched Nipto chore')
+                    : (matchedByTitle
+                        ? 'Matched existing item by title'
+                        : (action === 'create' ? 'New item' : (action === 'complete' ? (pointsOverridden ? `Marked complete (override ${resolvedPoints} pts)` : 'Marked complete') : 'Updated'))));
+
+            const isInvalidDelete = action === 'delete' && !current;
 
             return {
                 stagingId: 'stage_' + Date.now() + '_' + idx,
-                selected: true,
+                selected: !isInvalidDelete,
                 action,
-                id: item.id || (current ? current.id : null),
+                id: isQuickComplete ? null : (item.id || (current ? current.id : null)),
                 type: itemType,
-                title: item.title || (current ? current.title : 'Untitled Task'),
+                title: (isNiptoChore && current) ? current.title : (item.title || (current ? current.title : 'Untitled Task')),
                 description: (item.description !== undefined && item.description !== null) ? item.description : (current ? current.description : ''),
                 subtasks,
-                assignee: finalAssignee,
+                assignees: finalAssignees,
+                keepExistingAssignees,
                 existingAssigneeUids,
                 existingAssigneesLabel,
                 category: catVal,
                 isExplicitCategoryCreate,
                 points: resolvedPoints,
-                _prevPoints: current ? api.clampStep5Points(current.points, 5) : 5,
+                _prevPoints: current ? api.clampStep5Points(current.points, 5) : resolvedPoints,
+                pointsOverridden,
+                nativePoints: current ? nativePoints : resolvedPoints,
                 priority: resolvedPri,
                 priorityTouched: Boolean(current),
-                frictionTag: item.frictionTag || '',
+                frictionTag: resolvedFriction,
                 schedule: normalizedSched,
                 reason: matchedByTitle
-                    ? 'Matched existing item by title'
-                    : (item.reason || (action === 'create' ? 'New item' : (action === 'complete' ? 'Marked complete' : 'Updated'))),
-                current: current || null
+                    ? (isNiptoChore ? (pointsOverridden ? `Matched Nipto chore (override ${resolvedPoints} pts)` : 'Matched Nipto chore') : 'Matched existing item by title')
+                    : (pointsOverridden && action === 'complete'
+                        ? `${item.reason || defaultReason} (Brain Dump ${resolvedPoints} pts vs ${nativePoints} pts)`
+                        : (item.reason || defaultReason)),
+                current: isQuickComplete ? null : (current || null)
             };
         });
 
@@ -786,7 +1125,7 @@ USER BRAIN DUMP / RAMBLE:
                 type: st.type,
                 title: st.title,
                 category: st.category,
-                assignee: st.assignee,
+                assignee: formatStagingAssigneesSummary(st),
                 points: st.points
             }));
             updateGeminiLogNonBlocking(logDocId, {
@@ -797,9 +1136,10 @@ USER BRAIN DUMP / RAMBLE:
 
         renderBrainDumpStaging();
         if (statusEl) {
+            const quickCount = state.brainDumpStaging.filter(i => i.action === 'quick_complete').length;
             const newCount = state.brainDumpStaging.filter(i => i.action === 'create' || i.action === 'create_category').length;
-            const updateCount = state.brainDumpStaging.length - newCount;
-            statusEl.textContent = `Analyzed ${state.brainDumpStaging.length} operations (${newCount} new, ${updateCount} updates) via ${modelUsed}. Review below.`;
+            const updateCount = state.brainDumpStaging.length - newCount - quickCount;
+            statusEl.textContent = `Analyzed ${state.brainDumpStaging.length} operations (${newCount} new, ${quickCount} quick done, ${updateCount} updates) via ${modelUsed}. Review below.`;
             statusEl.style.color = "var(--success)";
         }
     } catch (err) {
@@ -838,18 +1178,18 @@ export function rawLineByLineAdd() {
 
     state.brainDumpStaging = lines.map((line, idx) => {
         let cleanTitle = line;
-        let assignee = 'Anyone';
+        let parsedAssignees = [];
 
         const meMatch = cleanTitle.match(/^(?:i\s+(?:need|have|want|gotta)\s+to\s+|me\s*:\s*)/i);
         if (meMatch) {
-            assignee = selfAssignee;
+            if (selfAssignee && selfAssignee !== 'Anyone') parsedAssignees = [selfAssignee];
             cleanTitle = cleanTitle.slice(meMatch[0].length).trim();
         } else {
-            const colonMatch = cleanTitle.match(/^([A-Za-z]+)\s*:\s*(.+)$/);
+            const colonMatch = cleanTitle.match(/^([^:]+):\s*(.+)$/);
             if (colonMatch) {
-                const matchedUser = ALL_USERS.find(u => u.name.toLowerCase() === colonMatch[1].toLowerCase());
-                if (matchedUser) {
-                    assignee = matchedUser.name;
+                const candidateAssignees = normalizeStagingAssignees(colonMatch[1].trim(), selfAssignee);
+                if (Array.isArray(candidateAssignees) && candidateAssignees.length > 0) {
+                    parsedAssignees = candidateAssignees;
                     cleanTitle = colonMatch[2].trim();
                 }
             }
@@ -873,10 +1213,10 @@ export function rawLineByLineAdd() {
             ? existingAssigneeUids.map(uid => ALL_USERS.find(u => u.uid === uid)?.name || uid).join(' & ')
             : 'Anyone';
 
-        let finalAssignee = assignee;
-        if (matched && assignee === 'Anyone' && existingAssigneeUids.length > 0) {
-            finalAssignee = '__KEEP__';
-        }
+        const keepExistingAssignees = Boolean(matched && parsedAssignees.length === 0 && existingAssigneeUids.length > 0);
+        const finalAssignees = keepExistingAssignees
+            ? existingAssigneeUids.map(uid => ALL_USERS.find(u => u.uid === uid)?.name).filter(Boolean)
+            : parsedAssignees;
 
         const matchedSubtasks = (matched && Array.isArray(matched.subTasks))
             ? matched.subTasks.map(st => ({
@@ -895,15 +1235,17 @@ export function rawLineByLineAdd() {
             title: cleanTitle,
             description: matchedNorm ? (matchedNorm.description || '') : '',
             subtasks: matchedSubtasks,
-            assignee: finalAssignee,
+            assignees: finalAssignees,
+            keepExistingAssignees,
             existingAssigneeUids,
             existingAssigneesLabel,
             category: matched ? (matched.category || 'Home') : 'Home',
             points: matched ? (matched.points || 5) : 5,
+            _prevPoints: matched ? (matched.points || 5) : 5,
             priority: matchedNorm ? (matchedNorm.priority || 'medium') : 'medium',
             frictionTag: matched ? (matched.frictionTag || '') : '',
             schedule: null,
-            reason: matched ? 'Matched existing item by title' : (assignee !== 'Anyone' ? `Raw line item (${assignee})` : 'Raw line item'),
+            reason: matched ? 'Matched existing item by title' : (finalAssignees.length > 0 ? `Raw line item (${finalAssignees.join(', ')})` : 'Raw line item'),
             current: matched ? {
                 id: matched.id,
                 title: matched.name,
@@ -995,25 +1337,163 @@ export function updateStagingRoutineSchedule(stagingIdx, freqType) {
     }
 }
 
+export function toggleStagingAssignee(index, userName) {
+    const item = state.brainDumpStaging[index];
+    if (!item) return;
+    if (!Array.isArray(item.assignees)) item.assignees = [];
+    const targetLower = String(userName || '').trim().toLowerCase();
+    if (!targetLower) return;
+    const existingIdx = item.assignees.findIndex(n => String(n || '').toLowerCase() === targetLower);
+    if (existingIdx >= 0) {
+        item.assignees.splice(existingIdx, 1);
+    } else {
+        const matched = ALL_USERS.find(u => u.name && u.name.toLowerCase() === targetLower);
+        item.assignees.push(matched ? matched.name : userName);
+    }
+    item.keepExistingAssignees = false;
+    renderBrainDumpStaging();
+}
+
+export function toggleStagingAssigneeGroup(index, groupKey) {
+    const item = state.brainDumpStaging[index];
+    if (!item) return;
+    if (!Array.isArray(item.assignees)) item.assignees = [];
+    const members = expandUserGroupMembers(groupKey);
+    if (members.length === 0) return;
+
+    const currentLower = new Set(item.assignees.map(n => String(n || '').toLowerCase()));
+    const allSelected = members.every(m => currentLower.has(m.toLowerCase()));
+    if (allSelected) {
+        const memberLowerSet = new Set(members.map(m => m.toLowerCase()));
+        item.assignees = item.assignees.filter(n => !memberLowerSet.has(String(n || '').toLowerCase()));
+    } else {
+        members.forEach(m => {
+            if (!currentLower.has(m.toLowerCase())) {
+                item.assignees.push(m);
+                currentLower.add(m.toLowerCase());
+            }
+        });
+    }
+    item.keepExistingAssignees = false;
+    renderBrainDumpStaging();
+}
+
+export function setStagingAssigneeMode(index, mode) {
+    const item = state.brainDumpStaging[index];
+    if (!item) return;
+    if (mode === 'keep') {
+        item.keepExistingAssignees = true;
+    } else {
+        item.assignees = [];
+        item.keepExistingAssignees = false;
+    }
+    renderBrainDumpStaging();
+}
+
+export function toggleStagingQuickComplete(index, targetAction) {
+    const item = state.brainDumpStaging[index];
+    if (!item || item.id) return;
+    const actor = getCurrentActorContext();
+    const selfUserName = actor.activeUserObj ? actor.activeUserObj.name : '';
+
+    if (targetAction === 'quick_complete') {
+        item._nonQuickCategory = item.category || 'Home';
+        item._nonQuickType = item.type || 'todo';
+        item.action = 'quick_complete';
+        item.type = 'todo';
+        item.category = QUICK_ADD_CATEGORY;
+        item.isExplicitCategoryCreate = false;
+        item.subtasks = [];
+        item.points = api.clampStep5Points(item.points || item._prevPoints, 5);
+        item.frictionTag = item.frictionTag || 'quick';
+        item.keepExistingAssignees = false;
+        if (!Array.isArray(item.assignees)) item.assignees = [];
+        if (item.assignees.length === 0 && selfUserName) {
+            item.assignees = [selfUserName];
+        }
+        item.reason = 'Quick task \u2014 create & award points';
+    } else {
+        item.action = 'create';
+        item.type = item._nonQuickType || 'todo';
+        item.category = (item._nonQuickCategory && !isInternalLockedCategory(item._nonQuickCategory))
+            ? item._nonQuickCategory
+            : 'Home';
+        item.reason = 'New item';
+    }
+    renderBrainDumpStaging();
+}
+
+function buildStagingAssigneePickerHtml(item, idx) {
+    const isCompletion = item.action === 'quick_complete' || item.action === 'complete';
+    const labelText = isCompletion ? 'Credit points to:' : 'Assigned to:';
+    const selectedLower = new Set(
+        (Array.isArray(item.assignees) ? item.assignees : []).map(n => String(n || '').toLowerCase())
+    );
+    const keepActive = Boolean(item.keepExistingAssignees);
+    const anyoneActive = !keepActive && selectedLower.size === 0;
+
+    const keepChipHtml = (item.action === 'update' && Array.isArray(item.existingAssigneeUids) && item.existingAssigneeUids.length > 0)
+        ? `<button type="button" class="staging-assignee-chip is-keep ${keepActive ? 'is-active' : ''}" onclick="setStagingAssigneeMode(${idx}, 'keep')">Keep Current (${escapeHtml(item.existingAssigneesLabel || 'Assigned')})</button>`
+        : '';
+
+    const anyoneChipHtml = (item.action === 'create' || item.action === 'update')
+        ? `<button type="button" class="staging-assignee-chip ${anyoneActive ? 'is-active' : ''}" onclick="setStagingAssigneeMode(${idx}, 'anyone')">Anyone</button>`
+        : '';
+
+    const userChipsHtml = ALL_USERS.map(u => {
+        const isSel = !keepActive && selectedLower.has(u.name.toLowerCase());
+        const safeName = escapeHtml(u.name).replace(/'/g, '&#39;');
+        const activeStyle = isSel ? `border-color: ${u.color}; background: color-mix(in srgb, ${u.color} 14%, var(--card-bg)); color: ${u.color};` : '';
+        return `<button type="button" class="staging-assignee-chip ${isSel ? 'is-active' : ''}" style="${activeStyle}" onclick="toggleStagingAssignee(${idx}, '${safeName}')">${escapeHtml(u.name)}</button>`;
+    }).join('');
+
+    const boysMembers = expandUserGroupMembers('boys');
+    const adultsMembers = expandUserGroupMembers('adults');
+    const boysActive = !keepActive && boysMembers.length > 0 && boysMembers.every(m => selectedLower.has(m.toLowerCase()));
+    const adultsActive = !keepActive && adultsMembers.length > 0 && adultsMembers.every(m => selectedLower.has(m.toLowerCase()));
+
+    const groupChipsHtml =
+        `<button type="button" class="staging-assignee-chip is-group ${boysActive ? 'is-active' : ''}" onclick="toggleStagingAssigneeGroup(${idx}, 'boys')" title="Toggle DJ &amp; Ayden">&#x1F465; Boys</button>` +
+        `<button type="button" class="staging-assignee-chip is-group ${adultsActive ? 'is-active' : ''}" onclick="toggleStagingAssigneeGroup(${idx}, 'adults')" title="Toggle Alyssa, Kenny, Carrina &amp; Devyn">&#x1F465; Adults</button>`;
+
+    const emptyWarnHtml = (isCompletion && selectedLower.size === 0)
+        ? `<span style="font-size: 10px; color: #d97706; font-weight: 700;">Defaults to active user</span>`
+        : '';
+
+    return `<div class="staging-assignee-row">
+        <span class="staging-assignee-label">${labelText}</span>
+        <div class="staging-assignee-picker">
+            ${keepChipHtml}
+            ${anyoneChipHtml}
+            ${userChipsHtml}
+            ${groupChipsHtml}
+        </div>
+        ${emptyWarnHtml}
+    </div>`;
+}
+
 export function renderBrainDumpStaging() {
     const container = document.getElementById('brainDumpStaging');
     if (!container) return;
 
     if (!state.brainDumpStaging || state.brainDumpStaging.length === 0) {
-        container.innerHTML = '<div style="text-align: center; color: var(--text-muted); padding: 20px;">No staged items. Dictate or paste a ramble in the Omnibox above to add, update, or complete tasks.</div>';
+        container.innerHTML = '<div style="text-align: center; color: var(--text-muted); padding: 20px;">No staged items. Dictate or paste a ramble in the Omnibox above to add, quick-log completed chores, update, or complete tasks.</div>';
         return;
     }
 
+    const quickCompleteItems = state.brainDumpStaging.filter(item => item.action === 'quick_complete');
     const newItems = state.brainDumpStaging.filter(item => item.action === 'create' || item.action === 'create_category');
-    const existingItems = state.brainDumpStaging.filter(item => item.action !== 'create' && item.action !== 'create_category');
+    const existingItems = state.brainDumpStaging.filter(item => item.action !== 'create' && item.action !== 'create_category' && item.action !== 'quick_complete');
 
-    const userOptionsHtml = `<option value="Anyone">Anyone</option>` +
-        ALL_USERS.map(u => `<option value="${escapeHtml(u.name)}">${escapeHtml(u.name)}</option>`).join('');
+    const summaryParts = [];
+    if (quickCompleteItems.length > 0) summaryParts.push(`${quickCompleteItems.length} quick done`);
+    summaryParts.push(`${newItems.length} new`);
+    summaryParts.push(`${existingItems.length} updates/completions`);
 
     let html = `
     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; flex-wrap: wrap; gap: 10px; background: var(--bg-color); padding: 10px 14px; border-radius: 8px; border: 1px solid var(--border-color);">
         <div style="font-size: 14px; font-weight: 800;">
-            Staging Review <span style="font-weight: normal; font-size: 12px; color: var(--text-muted);">(${newItems.length} new, ${existingItems.length} updates/completions)</span>
+            Staging Review <span style="font-weight: normal; font-size: 12px; color: var(--text-muted);">(${summaryParts.join(', ')})</span>
         </div>
         <div style="display: flex; gap: 8px;">
             <button class="action-btn" onclick="clearBrainDumpStaging()" style="padding: 6px 12px; font-size: 13px;">Clear Staging</button>
@@ -1043,17 +1523,34 @@ export function renderBrainDumpStaging() {
             `;
         }
 
+        const isQuickComplete = item.action === 'quick_complete';
+        const isNiptoChore = !isQuickComplete && item.type === 'nipto_chore';
         let actionBadge = '';
-        if (item.action === 'complete') actionBadge = '<span style="background: rgba(34, 197, 94, 0.15); color: #16a34a; padding: 2px 8px; border-radius: 4px; font-weight: 800; font-size: 11px;">COMPLETE</span>';
+        if (isQuickComplete) actionBadge = '<span style="background: rgba(245, 158, 11, 0.16); color: #d97706; padding: 2px 8px; border-radius: 4px; font-weight: 800; font-size: 11px;">&#x26A1; QUICK DONE</span>';
+        else if (item.action === 'complete' && isNiptoChore) actionBadge = '<span style="background: rgba(34, 197, 94, 0.15); color: #16a34a; padding: 2px 8px; border-radius: 4px; font-weight: 800; font-size: 11px;">COMPLETE &bull; NIPTO CHORE</span>';
+        else if (item.action === 'complete') actionBadge = '<span style="background: rgba(34, 197, 94, 0.15); color: #16a34a; padding: 2px 8px; border-radius: 4px; font-weight: 800; font-size: 11px;">COMPLETE</span>';
         else if (item.action === 'delete') actionBadge = '<span style="background: rgba(239, 68, 68, 0.15); color: #dc2626; padding: 2px 8px; border-radius: 4px; font-weight: 800; font-size: 11px;">DELETE</span>';
         else if (item.action === 'update') actionBadge = '<span style="background: rgba(37, 99, 235, 0.15); color: #2563eb; padding: 2px 8px; border-radius: 4px; font-weight: 800; font-size: 11px;">UPDATE</span>';
         else actionBadge = '<span style="background: rgba(16, 185, 129, 0.15); color: #059669; padding: 2px 8px; border-radius: 4px; font-weight: 800; font-size: 11px;">NEW</span>';
 
+        let quickSwitchBtnHtml = '';
+        if (isQuickComplete) {
+            quickSwitchBtnHtml = `<button type="button" class="action-btn" onclick="toggleStagingQuickComplete(${idx}, 'create')" style="padding: 2px 8px; font-size: 10px;" title="Create as an open To-Do instead of marking done immediately">Switch to Open To-Do</button>`;
+        } else if (item.action === 'create' && !item.id) {
+            quickSwitchBtnHtml = `<button type="button" class="action-btn" onclick="toggleStagingQuickComplete(${idx}, 'quick_complete')" style="padding: 2px 8px; font-size: 10px; border-color: rgba(245, 158, 11, 0.5); color: #d97706;" title="Log as completed Quick Add task and award points now">&#x26A1; Mark Done Now</button>`;
+        }
+
         const cur = item.current;
         let curHtml = '';
         if (cur) {
+            const curTypeLabel = cur.type === 'nipto_chore' ? 'Nipto Chore' : cur.type;
+            const curPtsNum = Number(cur.points) || 5;
+            const itemPtsNum = Number(item.points) || 0;
+            const overrideSnippet = (item.action === 'complete' && itemPtsNum > 0 && itemPtsNum !== curPtsNum)
+                ? ' &bull; <strong style="color: var(--primary);">' + (isNiptoChore ? 'Brain Dump Points: ' : 'Override: ') + itemPtsNum + ' pts</strong>'
+                : '';
             curHtml = '<div style="font-size: 11px; color: var(--text-muted); padding: 4px 8px; background: var(--bg-color); border-radius: 4px;">' +
-                'Current state: <strong>' + escapeHtml(cur.title) + '</strong> &bull; Type: ' + cur.type + ' &bull; ' + (cur.points || 5) + ' pts &bull; Pri: ' + (cur.priority || 'med') + ' &bull; Cat: ' + escapeHtml(cur.category || 'Home') +
+                'Current state: <strong>' + escapeHtml(cur.title) + '</strong> &bull; Type: ' + escapeHtml(curTypeLabel) + ' &bull; ' + curPtsNum + ' pts &bull; Pri: ' + (cur.priority || 'med') + ' &bull; Cat: ' + escapeHtml(cur.category || 'Home') + overrideSnippet +
                 '</div>';
         }
 
@@ -1061,14 +1558,10 @@ export function renderBrainDumpStaging() {
             ? '<span style="font-size: 11px; color: var(--text-muted); background: var(--bg-color); padding: 2px 6px; border-radius: 4px; border: 1px solid var(--border-color);">' + escapeHtml(item.reason) + '</span>'
             : '';
 
-        const keepOptionHtml = (item.action === 'update' && Array.isArray(item.existingAssigneeUids) && item.existingAssigneeUids.length > 0)
-            ? `<option value="__KEEP__">Keep Current (${escapeHtml(item.existingAssigneesLabel || 'Assigned')})</option>`
-            : '';
-        const targetVal = 'value="' + escapeHtml(item.assignee) + '"';
-        const assigneeOptionsHtml = (keepOptionHtml + userOptionsHtml).replace(targetVal, targetVal + ' selected');
+        const assigneePickerHtml = buildStagingAssigneePickerHtml(item, idx);
 
         let scheduleHtml = '';
-        if (item.type === 'routine') {
+        if (!isQuickComplete && !isNiptoChore && item.type === 'routine') {
             const isWeekly = item.schedule && item.schedule.type === 'weekly';
             scheduleHtml = '<label style="display: flex; align-items: center; gap: 4px; color: var(--text-muted);">' +
                 'Schedule:' +
@@ -1079,55 +1572,45 @@ export function renderBrainDumpStaging() {
                 '</label>';
         }
 
-        const categoryComboboxHtml = renderCategoryCombobox({
-            value: item.category || 'Home',
-            placeholder: 'Category...',
-            onChangeExpr: `updateStagingItem(${idx}, 'category', this.value)`,
-            compact: true,
-            style: 'width: 120px;'
-        });
-
-        const isContainer = item.type !== 'routine' && Array.isArray(item.subtasks) && item.subtasks.length > 0;
+        const isContainer = !isQuickComplete && !isNiptoChore && item.type !== 'routine' && Array.isArray(item.subtasks) && item.subtasks.length > 0;
+        const allowOverrideContainerPts = isContainer && item.action === 'complete' && Boolean(item.pointsOverridden) && Number(item.points) > 0;
         const totalSubPts = isContainer
             ? item.subtasks.reduce((sum, s) => sum + api.clampStep5Points(typeof s === 'object' ? s.points : 5, 5), 0)
             : 0;
-        const parentPtsVal = isContainer ? 0 : api.clampStep5Points(item.points, 5);
+        const parentPtsVal = (isContainer && !allowOverrideContainerPts) ? 0 : api.clampStep5Points(item.points, 5);
+        const doerCount = Array.isArray(item.assignees) ? item.assignees.length : 0;
+        const splitIndicatorHtml = ((isQuickComplete || item.action === 'complete') && doerCount > 1 && parentPtsVal > 0)
+            ? `<span style="font-size: 10px; color: var(--primary); font-weight: 700;">(${Math.ceil(parentPtsVal / doerCount)} pts each)</span>`
+            : '';
 
-        let subtasksHtml = '';
-        if (item.subtasks && item.subtasks.length > 0) {
-            const subtaskRows = item.subtasks.map((step, sIdx) => {
-                const stepName = typeof step === 'string' ? step : (step?.name || step?.text || '');
-                const stepPts = api.clampStep5Points(typeof step === 'object' ? step?.points : 5, 5);
-                return '<div style="display: flex; gap: 6px; align-items: center;">' +
-                    '<span style="font-size: 11px; color: var(--text-muted);">&#x2022;</span>' +
-                    '<input type="text" value="' + escapeHtml(stepName) + '" onchange="updateStagingSubtask(' + idx + ', ' + sIdx + ', this.value)" placeholder="Step description..." style="flex: 1; padding: 3px 6px; font-size: 11px; border-radius: 4px; border: 1px solid var(--border-color); box-sizing: border-box; background: var(--bg-color); color: var(--text-main);">' +
-                    '<input type="number" min="5" max="100" step="5" value="' + stepPts + '" onchange="updateStagingSubtaskPoints(' + idx + ', ' + sIdx + ', this.value)" title="Subtask points (5-100, step 5)" style="width: 54px; padding: 3px 4px; font-size: 11px; border-radius: 4px; border: 1px solid var(--border-color); text-align: center; background: var(--bg-color); color: var(--text-main);">' +
-                    '<button type="button" onclick="removeStagingSubtask(' + idx + ', ' + sIdx + ')" style="background: none; border: none; cursor: pointer; color: var(--danger); font-size: 14px;" title="Remove step">&times;</button>' +
-                    '</div>';
-            }).join('');
-
-            subtasksHtml = '<div style="display: flex; flex-direction: column; gap: 4px; padding-left: 6px;">' + subtaskRows + '</div>';
-        }
-
-        const isUnselected = !item.selected;
-        const opacityVal = item.selected ? '1' : '0.6';
-        const checkedAttr = item.selected ? 'checked' : '';
-        const pointsInputHtml = isContainer
-            ? `<input type="number" value="0" min="0" disabled title="Container mode: points awarded per subtask (Total: ${totalSubPts} pts)" style="width: 48px; padding: 2px 4px; font-size: 11px; border-radius: 4px; border: 1px solid var(--border-color); text-align: center; opacity: 0.7;"> <span style="font-size: 10px; color: var(--primary); font-weight: 700;">(&Sigma; ${totalSubPts})</span>`
-            : `<input type="number" value="${parentPtsVal}" min="5" max="100" step="5" onchange="updateStagingItem(${idx}, 'points', this.value); this.value = window._clampStep5Staging ? window._clampStep5Staging(this.value) : this.value;" style="width: 52px; padding: 2px 4px; font-size: 11px; border-radius: 4px; border: 1px solid var(--border-color); text-align: center;">`;
-
-        return `
-        <div class="staging-card ${isUnselected ? 'is-unselected' : ''}" style="background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 8px; padding: 12px; margin-bottom: 12px; opacity: ${opacityVal}; display: flex; flex-direction: column; gap: 8px;">
-            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                <input type="checkbox" ${checkedAttr} onchange="updateStagingItem(${idx}, 'selected', this.checked)">
-                ${actionBadge}
-                <input type="text" value="${escapeHtml(item.title)}" onchange="updateStagingItem(${idx}, 'title', this.value)" style="flex: 1; min-width: 180px; padding: 4px 8px; font-size: 13px; font-weight: 700; border-radius: 4px; border: 1px solid var(--border-color); box-sizing: border-box; background: var(--bg-color); color: var(--text-main);" placeholder="Task title...">
-                ${reasonHtml}
-                <button type="button" onclick="deleteStagingItem(${idx})" style="background: none; border: none; cursor: pointer; color: var(--danger); font-size: 16px; margin-left: auto;" title="Remove row">&times;</button>
+        let controlsRowHtml = '';
+        if (isQuickComplete || isNiptoChore) {
+            const lockedCatPillHtml = isNiptoChore
+                ? `<span class="staging-quick-badge" style="color: #1d4ed8; background: rgba(59, 130, 246, 0.14); border-color: rgba(59, 130, 246, 0.35);">&#x1F535; Nipto Chore (${escapeHtml(item.category || 'General')})</span>`
+                : `<span class="staging-quick-badge">&#x26A1; Quick Add</span>`;
+            controlsRowHtml = `
+            <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center; font-size: 11px;">
+                ${lockedCatPillHtml}
+                <label style="display: flex; align-items: center; gap: 4px; color: var(--text-muted);">
+                    Points:
+                    <input type="number" value="${parentPtsVal}" min="5" max="100" step="5" onchange="updateStagingItem(${idx}, 'points', this.value); this.value = window._clampStep5Staging ? window._clampStep5Staging(this.value) : this.value;" style="width: 52px; padding: 2px 4px; font-size: 11px; border-radius: 4px; border: 1px solid var(--border-color); text-align: center;">
+                    ${splitIndicatorHtml}
+                </label>
             </div>
+            `;
+        } else {
+            const categoryComboboxHtml = renderCategoryCombobox({
+                value: item.category || 'Home',
+                placeholder: 'Category...',
+                onChangeExpr: `updateStagingItem(${idx}, 'category', this.value)`,
+                compact: true,
+                style: 'width: 120px;'
+            });
+            const pointsInputHtml = (isContainer && !allowOverrideContainerPts)
+                ? `<input type="number" value="0" min="0" disabled title="Container mode: points awarded per subtask (Total: ${totalSubPts} pts)" style="width: 48px; padding: 2px 4px; font-size: 11px; border-radius: 4px; border: 1px solid var(--border-color); text-align: center; opacity: 0.7;"> <span style="font-size: 10px; color: var(--primary); font-weight: 700;">(&Sigma; ${totalSubPts})</span>`
+                : `<input type="number" value="${parentPtsVal}" min="5" max="100" step="5" onchange="updateStagingItem(${idx}, 'points', this.value); this.value = window._clampStep5Staging ? window._clampStep5Staging(this.value) : this.value;" style="width: 52px; padding: 2px 4px; font-size: 11px; border-radius: 4px; border: 1px solid var(--border-color); text-align: center;"> ${splitIndicatorHtml}`;
 
-            ${curHtml}
-
+            controlsRowHtml = `
             <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center; font-size: 11px;">
                 <label style="display: flex; align-items: center; gap: 4px; color: var(--text-muted);">
                     Type:
@@ -1167,21 +1650,30 @@ export function renderBrainDumpStaging() {
                     </select>
                 </label>
 
-                <label style="display: flex; align-items: center; gap: 4px; color: var(--text-muted);">
-                    Assignee:
-                    <select onchange="updateStagingItem(${idx}, 'assignee', this.value)" style="padding: 2px 4px; font-size: 11px; border-radius: 4px; border: 1px solid var(--border-color);">
-                        ${assigneeOptionsHtml}
-                    </select>
-                </label>
-
                 ${scheduleHtml}
             </div>
+            `;
+        }
 
-            <div>
-                <label style="font-size: 11px; font-weight: 700; color: var(--text-muted); display: block; margin-bottom: 2px;">Description / Notes:</label>
-                <textarea rows="2" placeholder="Optional details, instructions, or steps..." onchange="updateStagingItem(${idx}, 'description', this.value)" style="width: 100%; padding: 6px 8px; font-size: 12px; border-radius: 4px; border: 1px solid var(--border-color); box-sizing: border-box; font-family: inherit; background: var(--bg-color); color: var(--text-main);">${escapeHtml(item.description || '')}</textarea>
-            </div>
+        let subtasksSectionHtml = '';
+        if (!isQuickComplete && !isNiptoChore) {
+            let subtasksHtml = '';
+            if (item.subtasks && item.subtasks.length > 0) {
+                const subtaskRows = item.subtasks.map((step, sIdx) => {
+                    const stepName = typeof step === 'string' ? step : (step?.name || step?.text || '');
+                    const stepPts = api.clampStep5Points(typeof step === 'object' ? step?.points : 5, 5);
+                    return '<div style="display: flex; gap: 6px; align-items: center;">' +
+                        '<span style="font-size: 11px; color: var(--text-muted);">&#x2022;</span>' +
+                        '<input type="text" value="' + escapeHtml(stepName) + '" onchange="updateStagingSubtask(' + idx + ', ' + sIdx + ', this.value)" placeholder="Step description..." style="flex: 1; padding: 3px 6px; font-size: 11px; border-radius: 4px; border: 1px solid var(--border-color); box-sizing: border-box; background: var(--bg-color); color: var(--text-main);">' +
+                        '<input type="number" min="5" max="100" step="5" value="' + stepPts + '" onchange="updateStagingSubtaskPoints(' + idx + ', ' + sIdx + ', this.value)" title="Subtask points (5-100, step 5)" style="width: 54px; padding: 3px 4px; font-size: 11px; border-radius: 4px; border: 1px solid var(--border-color); text-align: center; background: var(--bg-color); color: var(--text-main);">' +
+                        '<button type="button" onclick="removeStagingSubtask(' + idx + ', ' + sIdx + ')" style="background: none; border: none; cursor: pointer; color: var(--danger); font-size: 14px;" title="Remove step">&times;</button>' +
+                        '</div>';
+                }).join('');
 
+                subtasksHtml = '<div style="display: flex; flex-direction: column; gap: 4px; padding-left: 6px;">' + subtaskRows + '</div>';
+            }
+
+            subtasksSectionHtml = `
             <div>
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
                     <span style="font-size: 11px; font-weight: 700; color: var(--text-muted);">
@@ -1193,6 +1685,55 @@ export function renderBrainDumpStaging() {
                 </div>
                 ${subtasksHtml}
             </div>
+            `;
+        }
+
+        const isUnselected = !item.selected;
+        const opacityVal = item.selected ? '1' : '0.6';
+        const checkedAttr = item.selected ? 'checked' : '';
+
+        return `
+        <div class="staging-card ${isUnselected ? 'is-unselected' : ''} ${isQuickComplete ? 'is-quick-complete' : ''}" style="background: var(--card-bg); border: 1px solid var(--border-color); border-radius: 8px; padding: 12px; margin-bottom: 12px; opacity: ${opacityVal}; display: flex; flex-direction: column; gap: 8px;">
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                <input type="checkbox" ${checkedAttr} onchange="updateStagingItem(${idx}, 'selected', this.checked)">
+                ${actionBadge}
+                <input type="text" value="${escapeHtml(item.title)}" onchange="updateStagingItem(${idx}, 'title', this.value)" style="flex: 1; min-width: 180px; padding: 4px 8px; font-size: 13px; font-weight: 700; border-radius: 4px; border: 1px solid var(--border-color); box-sizing: border-box; background: var(--bg-color); color: var(--text-main);" placeholder="Task title...">
+                ${quickSwitchBtnHtml}
+                ${reasonHtml}
+                <button type="button" onclick="deleteStagingItem(${idx})" style="background: none; border: none; cursor: pointer; color: var(--danger); font-size: 16px; margin-left: auto;" title="Remove row">&times;</button>
+            </div>
+
+            ${curHtml}
+
+            ${controlsRowHtml}
+
+            ${assigneePickerHtml}
+
+            <div>
+                <label style="font-size: 11px; font-weight: 700; color: var(--text-muted); display: block; margin-bottom: 2px;">Description / Notes:</label>
+                <textarea rows="2" placeholder="Optional details, instructions, or notes..." onchange="updateStagingItem(${idx}, 'description', this.value)" style="width: 100%; padding: 6px 8px; font-size: 12px; border-radius: 4px; border: 1px solid var(--border-color); box-sizing: border-box; font-family: inherit; background: var(--bg-color); color: var(--text-main);">${escapeHtml(item.description || '')}</textarea>
+            </div>
+
+            ${subtasksSectionHtml}
+        </div>
+        `;
+    }
+
+    if (quickCompleteItems.length > 0) {
+        const quickCardsHtml = state.brainDumpStaging
+            .map((item, idx) => (item.action === 'quick_complete') ? renderStagingCard(item, idx) : '')
+            .join('');
+        html += `
+        <div style="margin-bottom: 20px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                <h4 style="margin: 0; font-size: 15px; display: flex; align-items: center; gap: 6px;">
+                    &#x26A1; Quick Tasks to Log &amp; Complete (${quickCompleteItems.length})
+                </h4>
+                <label style="font-size: 12px; font-weight: 600; cursor: pointer;">
+                    <input type="checkbox" checked onchange="toggleSectionStagingRows('quick_complete', this.checked)"> Select All Quick Done
+                </label>
+            </div>
+            ${quickCardsHtml}
         </div>
         `;
     }
@@ -1218,7 +1759,7 @@ export function renderBrainDumpStaging() {
 
     if (existingItems.length > 0) {
         const existingCardsHtml = state.brainDumpStaging
-            .map((item, idx) => (item.action !== 'create' && item.action !== 'create_category') ? renderStagingCard(item, idx) : '')
+            .map((item, idx) => (item.action !== 'create' && item.action !== 'create_category' && item.action !== 'quick_complete') ? renderStagingCard(item, idx) : '')
             .join('');
         html += `
         <div style="margin-bottom: 20px;">
@@ -1243,11 +1784,19 @@ export function updateStagingItem(index, field, value) {
     if (!item) return;
 
     if (field === 'category') {
-        value = registerCustomCategory(value, false) || 'Home';
-        item.isExplicitCategoryCreate = true;
+        if (item.action === 'quick_complete') {
+            value = QUICK_ADD_CATEGORY;
+        } else {
+            value = registerCustomCategory(value, false) || 'Home';
+            item.isExplicitCategoryCreate = true;
+        }
     } else if (field === 'points') {
-        const hasSubs = item.type !== 'routine' && Array.isArray(item.subtasks) && item.subtasks.length > 0;
-        value = hasSubs ? 0 : api.clampStep5Points(value, 5);
+        const hasSubs = item.action !== 'quick_complete' && item.type !== 'nipto_chore' && item.type !== 'routine' && Array.isArray(item.subtasks) && item.subtasks.length > 0;
+        const allowSubOverride = hasSubs && item.action === 'complete' && Boolean(item.pointsOverridden);
+        value = (hasSubs && !allowSubOverride) ? 0 : api.clampStep5Points(value, 5);
+        if (!hasSubs || allowSubOverride) {
+            item.pointsOverridden = true;
+        }
     } else if (field === 'priority') {
         item.priorityTouched = true;
     } else if (field === 'type') {
@@ -1275,7 +1824,9 @@ export function updateStagingItem(index, field, value) {
     }
 
     item[field] = value;
-    if (field === 'selected') renderBrainDumpStaging();
+    if (field === 'selected' || (field === 'points' && (item.action === 'complete' || item.action === 'quick_complete'))) {
+        renderBrainDumpStaging();
+    }
 }
 
 export function deleteStagingItem(index) {
@@ -1290,8 +1841,9 @@ export function toggleAllStagingRows(checked) {
 
 export function toggleSectionStagingRows(section, checked) {
     state.brainDumpStaging.forEach(item => {
-        if (section === 'create' && (item.action === 'create' || item.action === 'create_category')) item.selected = checked;
-        else if (section === 'existing' && item.action !== 'create' && item.action !== 'create_category') item.selected = checked;
+        if (section === 'quick_complete' && item.action === 'quick_complete') item.selected = checked;
+        else if (section === 'create' && (item.action === 'create' || item.action === 'create_category')) item.selected = checked;
+        else if (section === 'existing' && item.action !== 'create' && item.action !== 'create_category' && item.action !== 'quick_complete') item.selected = checked;
     });
     renderBrainDumpStaging();
 }
@@ -1354,6 +1906,7 @@ export async function applyUnifiedStagingToFirestore() {
         const doerName = ALL_USERS.find(u => u.uid === doerUid)?.name || 'User';
 
         let createdCount = 0;
+        let quickCompletedCount = 0;
         let updatedCount = 0;
         let completedCount = 0;
         let deletedCount = 0;
@@ -1366,19 +1919,101 @@ export async function applyUnifiedStagingToFirestore() {
                 continue;
             }
 
+            if (item.action === 'quick_complete') {
+                let compUids = resolveStagingAssigneeUids(item);
+                if (compUids.length === 0) {
+                    compUids = (Array.isArray(state.activeUsers) && state.activeUsers.length > 0)
+                        ? [...state.activeUsers].filter(Boolean)
+                        : (doerUid ? [doerUid] : []);
+                }
+                const compNamesLabel = compUids
+                    .map(uid => ALL_USERS.find(u => u.uid === uid)?.name || 'Someone')
+                    .join(', ') || doerName;
+                const pts = api.clampStep5Points(item.points, 5);
+                const chosenTask = api.findGenericAssignedTaskByPoints(pts);
+                const linkedNiptoTask = chosenTask ? chosenTask.uid : null;
+                const pointsPerUser = Math.ceil(pts / Math.max(1, compUids.length));
+
+                let activityUids = [];
+                if (pts > 0 && compUids.length > 0) {
+                    try {
+                        activityUids = await api.logCustomPointsToNipto(pts, item.title, compUids, nowIso, linkedNiptoTask);
+                    } catch (niptoErr) {
+                        console.warn("Could not log Brain Dump Quick Task points to Nipto API:", niptoErr);
+                    }
+                }
+
+                const quickRef = window.getNiptoCollection('custom_tasks').doc();
+                batch.set(quickRef, {
+                    name: item.title,
+                    type: 'todo',
+                    bucket: 'actionable',
+                    category: QUICK_ADD_CATEGORY,
+                    location: 'N/A',
+                    priority: 'medium',
+                    points: pts,
+                    assignees: compUids,
+                    linkedNiptoTask: linkedNiptoTask,
+                    frictionTag: item.frictionTag || 'quick',
+                    description: item.description || '',
+                    notes: item.description ? item.description : 'Quick added points',
+                    createdBy: doerName,
+                    subTasks: [],
+                    completed: true,
+                    completedAt: nowIso,
+                    completedBy: compUids,
+                    completedActivityUids: activityUids,
+                    completedActivityUid: activityUids[0] || null,
+                    createdAt: nowIso,
+                    updatedAt: nowIso,
+                    lastReviewedAt: nowIso
+                });
+                hasBatchOps = true;
+
+                if (pts > 0 && activityUids.length === 0) {
+                    for (const uid of compUids) {
+                        await api.awardAllowancePoints(uid, pointsPerUser);
+                    }
+                }
+                if (pts > 0) {
+                    await api.recordDailyCompletion({
+                        id: `todo_${quickRef.id}`,
+                        itemId: quickRef.id,
+                        sourceType: 'todo',
+                        isQuickAdd: true,
+                        title: item.title,
+                        user: compNamesLabel,
+                        userUid: compUids[0] || '',
+                        userUids: compUids,
+                        points: pts,
+                        completedAt: nowIso,
+                        dateKey: todayKey,
+                        ...(activityUids.length > 0 ? { activityUids, activityUid: activityUids[0] } : {})
+                    });
+                }
+                quickCompletedCount++;
+                continue;
+            }
+
             const id = item.id;
-            const isRoutineDoc = id && state.routines?.some(r => r.uid === id);
-            const rawCatName = (item.category || 'Home').trim() || 'Home';
-            const isAlreadyKnownVisible = getEligibleTaskCategories().some(c => c.toLowerCase() === rawCatName.toLowerCase());
-            const shouldExplicitCreateCat = Boolean(item.isExplicitCategoryCreate || !isAlreadyKnownVisible);
-            const catVal = registerCustomCategory(rawCatName, shouldExplicitCreateCat) || 'Home';
+            const existingRoutineDoc = id ? state.routines?.find(r => r.uid === id) : null;
+            const existingTodoDoc = id ? state.todoTasksData?.find(t => t.id === id) : null;
+            const existingNiptoTask = id ? state.tasks?.find(t => t.uid === id && !api.isGenericAssignedTask(t)) : null;
+            const isRoutineDoc = Boolean(existingRoutineDoc);
+
+            // Safety guard: never mutate/register custom categories or touch custom_tasks for nipto_chore completions
+            let catVal = 'Home';
+            if (item.action === 'complete' && !existingRoutineDoc && !existingTodoDoc && existingNiptoTask) {
+                catVal = existingNiptoTask.category || 'General';
+            } else {
+                const rawCatName = (item.category || 'Home').trim() || 'Home';
+                const isAlreadyKnownVisible = getEligibleTaskCategories().some(c => c.toLowerCase() === rawCatName.toLowerCase());
+                const shouldExplicitCreateCat = Boolean(item.isExplicitCategoryCreate || !isAlreadyKnownVisible);
+                catVal = registerCustomCategory(rawCatName, shouldExplicitCreateCat) || 'Home';
+            }
 
             if (item.action === 'create') {
-                const assigneeUids = [];
-                if (item.assignee && item.assignee !== 'Anyone' && item.assignee !== '__KEEP__') {
-                    const userObj = ALL_USERS.find(u => u.name.toLowerCase() === item.assignee.toLowerCase());
-                    if (userObj) assigneeUids.push(userObj.uid);
-                }
+                const assigneeUids = resolveStagingAssigneeUids(item);
 
                 const hasTodoSubtasks = item.type !== 'routine' && Array.isArray(item.subtasks) && item.subtasks.length > 0;
                 const pts = item.type === 'routine'
@@ -1450,78 +2085,159 @@ export async function applyUnifiedStagingToFirestore() {
                 expandCategoryOnReactivation(item.type || 'todo', catVal);
                 createdCount++;
             } else if (item.action === 'delete') {
-                if (isRoutineDoc) {
+                if (existingRoutineDoc) {
                     batch.delete(window.getNiptoCollection('routines').doc(id));
                     hasBatchOps = true;
-                } else if (id) {
+                    deletedCount++;
+                } else if (existingTodoDoc) {
                     batch.delete(window.getNiptoCollection('custom_tasks').doc(id));
                     hasBatchOps = true;
+                    deletedCount++;
                 }
-                deletedCount++;
             } else if (item.action === 'complete') {
-                let compUid = doerUid;
-                let compName = doerName;
-                if (item.assignee && item.assignee !== 'Anyone' && item.assignee !== '__KEEP__') {
-                    const matchedCompUser = ALL_USERS.find(u =>
-                        (u.name && u.name.toLowerCase() === String(item.assignee).toLowerCase()) ||
-                        u.uid === item.assignee
-                    );
-                    if (matchedCompUser) {
-                        compUid = matchedCompUser.uid;
-                        compName = matchedCompUser.name;
-                    }
+                let compUids = resolveStagingAssigneeUids(item);
+                if (compUids.length === 0) {
+                    compUids = (Array.isArray(state.activeUsers) && state.activeUsers.length > 0)
+                        ? [...state.activeUsers].filter(Boolean)
+                        : (doerUid ? [doerUid] : []);
                 }
+                const compUid = compUids[0] || doerUid;
+                const compNamesLabel = compUids
+                    .map(uid => ALL_USERS.find(u => u.uid === uid)?.name || 'Someone')
+                    .join(', ') || doerName;
 
-                if (isRoutineDoc) {
-                    const routine = state.routines.find(r => r.uid === id);
-                    if (routine) {
-                        const stagedPts = item.points !== undefined ? api.clampStep5Points(item.points, 5) : null;
-                        if (stagedPts && stagedPts !== api.getRoutinePoints(routine)) {
-                            routine.points = stagedPts;
-                            await api.updateFirestoreDocument('routines', id, { points: stagedPts });
-                        }
-                        await completeRoutineForDate(id, todayKey, true, compUid);
-                    }
-                } else if (id) {
-                    const existingTodo = state.todoTasksData?.find(t => t.id === id);
-                    const isContainerTodo = (Array.isArray(existingTodo?.subTasks) && existingTodo.subTasks.length > 0)
-                        || (Array.isArray(item.subtasks) && item.subtasks.length > 0);
-                    const pts = isContainerTodo ? 0 : api.clampStep5Points(item.points ?? existingTodo?.points, 5);
+                if (existingRoutineDoc) {
+                    const defaultRoutinePts = api.getRoutinePoints(existingRoutineDoc);
+                    const stagedPts = (item.points !== undefined && item.points !== null)
+                        ? api.clampStep5Points(item.points, defaultRoutinePts)
+                        : defaultRoutinePts;
+                    const overridePts = (Boolean(item.pointsOverridden) || stagedPts !== defaultRoutinePts) ? stagedPts : null;
+                    await completeRoutineForDate(id, todayKey, true, compUids.length > 1 ? compUids : compUid, null, overridePts);
+                    completedCount++;
+                } else if (existingNiptoTask) {
+                    const nativePts = Number(existingNiptoTask.value) > 0 ? Number(existingNiptoTask.value) : 5;
+                    const useOverride = Boolean(item.pointsOverridden) || (Number(item.points) > 0 && Number(item.points) !== nativePts);
+                    const pts = useOverride ? api.clampStep5Points(item.points, 5) : nativePts;
+                    const pointsPerUser = Math.ceil(pts / Math.max(1, compUids.length));
+                    const choreTitle = item.title || existingNiptoTask.name || 'Chore';
+
                     let activityUids = [];
-                    if (!isContainerTodo && pts > 0) {
+                    if (pts > 0 && compUids.length > 0) {
+                        try {
+                            if (!useOverride && state.apiToken) {
+                                activityUids = await api.logActivityToNipto(existingNiptoTask.uid, nowIso, compUids);
+                            } else if (useOverride) {
+                                activityUids = await api.logCustomPointsToNipto(pts, choreTitle, compUids, nowIso, existingNiptoTask.uid);
+                            }
+                        } catch (niptoErr) {
+                            console.warn("Could not log Brain Dump Nipto chore points:", niptoErr);
+                        }
+                    }
+
+                    if (pts > 0 && activityUids.length === 0) {
+                        for (const uid of compUids) {
+                            await api.awardAllowancePoints(uid, pointsPerUser);
+                        }
+                    }
+
+                    for (let uIdx = 0; uIdx < compUids.length; uIdx++) {
+                        const uid = compUids[uIdx];
+                        const uObj = ALL_USERS.find(u => u.uid === uid);
+                        const actUid = activityUids[uIdx] || '';
+                        const actId = actUid ? `nipto_${actUid}` : `nipto_${existingNiptoTask.uid}_${uid}_${Date.now()}_${uIdx}`;
+                        await api.recordDailyCompletion({
+                            id: actId,
+                            itemId: existingNiptoTask.uid,
+                            sourceType: 'nipto',
+                            title: choreTitle,
+                            user: uObj ? uObj.name : compNamesLabel,
+                            userUid: uid,
+                            points: pointsPerUser,
+                            completedAt: nowIso,
+                            dateKey: todayKey,
+                            ...(actUid ? { activityUid: actUid } : {})
+                        });
+                    }
+
+                    const normChoreName = normalizeChoreTitle(existingNiptoTask.name);
+                    const matchedRoutines = (state.routines || []).filter(r =>
+                        r.linkedNiptoTask === existingNiptoTask.uid ||
+                        (normChoreName && normalizeChoreTitle(r.name) === normChoreName)
+                    );
+                    for (const routine of matchedRoutines) {
+                        const rStatus = getRoutineCompletionForDate(routine, todayKey);
+                        if (!rStatus.isDone || rStatus.withoutPoints) {
+                            await completeRoutineForDate(routine.uid, todayKey, true, compUid, {
+                                completedByChore: true,
+                                sourceChoreType: 'nipto',
+                                sourceChoreId: existingNiptoTask.uid,
+                                activityUids: activityUids || [],
+                                points: pts,
+                                creditedName: compNamesLabel,
+                                completedAt: nowIso
+                            });
+                        }
+                    }
+                    completedCount++;
+                } else if (existingTodoDoc) {
+                    const isContainerTodo = (Array.isArray(existingTodoDoc.subTasks) && existingTodoDoc.subTasks.length > 0)
+                        || (Array.isArray(item.subtasks) && item.subtasks.length > 0);
+                    const remainingSubPts = isContainerTodo
+                        ? (existingTodoDoc.subTasks || []).filter(st => !st.completed).reduce((s, st) => s + api.clampStep5Points(st.points, 5), 0)
+                        : 0;
+                    const pts = isContainerTodo
+                        ? (Boolean(item.pointsOverridden) && Number(item.points) > 0 ? api.clampStep5Points(item.points, 5) : remainingSubPts)
+                        : api.clampStep5Points(item.points ?? existingTodoDoc.points, 5);
+                    let activityUids = [];
+                    if (pts > 0) {
                         try {
                             activityUids = await api.logCustomPointsToNipto(
                                 pts,
-                                item.title || existingTodo?.name || 'To-Do',
-                                [compUid],
+                                item.title || existingTodoDoc.name || 'To-Do',
+                                compUids,
                                 nowIso,
-                                existingTodo?.linkedNiptoTask || null
+                                existingTodoDoc.linkedNiptoTask || null
                             );
                         } catch (niptoErr) {
                             console.warn("Could not log Brain Dump To-Do points to Nipto API:", niptoErr);
                         }
                     }
-                    batch.update(window.getNiptoCollection('custom_tasks').doc(id), {
+                    const todoUpdatePayload = {
                         completed: true,
                         completedAt: nowIso,
-                        completedBy: [compUid],
+                        completedBy: compUids,
                         completedActivityUids: activityUids,
                         completedActivityUid: activityUids[0] || null,
+                        ...(!isContainerTodo ? { points: pts } : {}),
                         lastReviewedAt: nowIso,
                         updatedAt: nowIso
-                    });
+                    };
+                    if (isContainerTodo && Array.isArray(existingTodoDoc.subTasks)) {
+                        todoUpdatePayload.subTasks = existingTodoDoc.subTasks.map(st => st.completed ? st : {
+                            ...st,
+                            completed: true,
+                            completedAt: nowIso,
+                            completedBy: compNamesLabel,
+                            completedByUids: compUids
+                        });
+                    }
+                    batch.update(window.getNiptoCollection('custom_tasks').doc(id), todoUpdatePayload);
                     hasBatchOps = true;
                     if (pts > 0 && activityUids.length === 0) {
-                        api.awardAllowancePoints(compUid, pts);
+                        const splitPts = Math.ceil(pts / Math.max(1, compUids.length));
+                        for (const uid of compUids) {
+                            await api.awardAllowancePoints(uid, splitPts);
+                        }
                     }
-                    if (!isContainerTodo && pts > 0) {
+                    if (pts > 0) {
                         await api.recordDailyCompletion({
                             id: `todo_${id}`,
                             itemId: id,
                             sourceType: 'todo',
-                            title: item.title || existingTodo?.name || 'To-Do',
-                            user: compName,
+                            title: item.title || existingTodoDoc.name || 'To-Do',
+                            user: compNamesLabel,
                             userUid: compUid,
+                            userUids: compUids,
                             points: pts,
                             completedAt: nowIso,
                             dateKey: todayKey,
@@ -1529,10 +2245,7 @@ export async function applyUnifiedStagingToFirestore() {
                         });
                     }
 
-                    const linkedRoutine = findMatchingRoutineForChore(
-                        existingTodo || { id, name: item.title, type: item.type || 'todo' },
-                        'todo'
-                    );
+                    const linkedRoutine = findMatchingRoutineForChore(existingTodoDoc, 'todo');
                     if (linkedRoutine) {
                         const rStatus = getRoutineCompletionForDate(linkedRoutine, todayKey);
                         if (!rStatus.isDone || rStatus.withoutPoints) {
@@ -1542,31 +2255,85 @@ export async function applyUnifiedStagingToFirestore() {
                                 sourceChoreId: id,
                                 activityUids,
                                 points: pts,
-                                creditedName: compName,
+                                creditedName: compNamesLabel,
                                 completedAt: nowIso
                             });
                         }
                     }
+                    completedCount++;
+                } else {
+                    // Safety fallback: if target doc disappeared, log as quick_complete so points aren't lost
+                    const pts = api.clampStep5Points(item.points, 5);
+                    const chosenTask = api.findGenericAssignedTaskByPoints(pts);
+                    const linkedNiptoTask = chosenTask ? chosenTask.uid : null;
+                    const pointsPerUser = Math.ceil(pts / Math.max(1, compUids.length));
+                    let activityUids = [];
+                    if (pts > 0 && compUids.length > 0) {
+                        try {
+                            activityUids = await api.logCustomPointsToNipto(pts, item.title, compUids, nowIso, linkedNiptoTask);
+                        } catch (niptoErr) {
+                            console.warn("Could not log Brain Dump fallback quick task points:", niptoErr);
+                        }
+                    }
+                    const quickRef = window.getNiptoCollection('custom_tasks').doc();
+                    batch.set(quickRef, {
+                        name: item.title,
+                        type: 'todo',
+                        bucket: 'actionable',
+                        category: QUICK_ADD_CATEGORY,
+                        location: 'N/A',
+                        priority: 'medium',
+                        points: pts,
+                        assignees: compUids,
+                        linkedNiptoTask: linkedNiptoTask,
+                        frictionTag: item.frictionTag || 'quick',
+                        description: item.description || '',
+                        notes: item.description ? item.description : 'Quick added points',
+                        createdBy: doerName,
+                        subTasks: [],
+                        completed: true,
+                        completedAt: nowIso,
+                        completedBy: compUids,
+                        completedActivityUids: activityUids,
+                        completedActivityUid: activityUids[0] || null,
+                        createdAt: nowIso,
+                        updatedAt: nowIso,
+                        lastReviewedAt: nowIso
+                    });
+                    hasBatchOps = true;
+                    if (pts > 0 && activityUids.length === 0) {
+                        for (const uid of compUids) {
+                            await api.awardAllowancePoints(uid, pointsPerUser);
+                        }
+                    }
+                    if (pts > 0) {
+                        await api.recordDailyCompletion({
+                            id: `todo_${quickRef.id}`,
+                            itemId: quickRef.id,
+                            sourceType: 'todo',
+                            isQuickAdd: true,
+                            title: item.title,
+                            user: compNamesLabel,
+                            userUid: compUid,
+                            userUids: compUids,
+                            points: pts,
+                            completedAt: nowIso,
+                            dateKey: todayKey,
+                            ...(activityUids.length > 0 ? { activityUids, activityUid: activityUids[0] } : {})
+                        });
+                    }
+                    quickCompletedCount++;
                 }
-                completedCount++;
             } else {
                 // action === 'update'
                 let nextAssignees = null;
-                if (item.assignee && item.assignee !== '__KEEP__') {
-                    if (item.assignee === 'Anyone') {
-                        nextAssignees = [];
-                    } else {
-                        const matchedAssUser = ALL_USERS.find(u =>
-                            (u.name && u.name.toLowerCase() === String(item.assignee).toLowerCase()) ||
-                            u.uid === item.assignee
-                        );
-                        if (matchedAssUser) nextAssignees = [matchedAssUser.uid];
-                    }
-                } else if (Array.isArray(item.existingAssigneeUids)) {
-                    nextAssignees = [...item.existingAssigneeUids];
+                if (item.keepExistingAssignees) {
+                    nextAssignees = Array.isArray(item.existingAssigneeUids) ? [...item.existingAssigneeUids] : null;
+                } else {
+                    nextAssignees = resolveStagingAssigneeUids(item);
                 }
 
-                if (isRoutineDoc) {
+                if (existingRoutineDoc) {
                     const scheduleData = buildCleanRoutineSchedule(item);
                     batch.update(window.getNiptoCollection('routines').doc(id), {
                         name: item.title,
@@ -1581,7 +2348,9 @@ export async function applyUnifiedStagingToFirestore() {
                         lastReviewedAt: nowIso
                     });
                     hasBatchOps = true;
-                } else if (id) {
+                    expandCategoryOnReactivation(item.type || 'routine', catVal);
+                    updatedCount++;
+                } else if (existingTodoDoc) {
                     if (item.type === 'routine') {
                         const newRoutineRef = window.getNiptoCollection('routines').doc();
                         const scheduleData = buildCleanRoutineSchedule(item);
@@ -1605,7 +2374,7 @@ export async function applyUnifiedStagingToFirestore() {
                         batch.delete(window.getNiptoCollection('custom_tasks').doc(id));
                         hasBatchOps = true;
                     } else {
-                        const existingTaskDoc = state.todoTasksData?.find(t => t.id === id) || item.current;
+                        const existingTaskDoc = existingTodoDoc || item.current;
                         const existingSubList = Array.isArray(existingTaskDoc?.subTasks) ? existingTaskDoc.subTasks : [];
                         let nextSubTasks = null;
                         if (Array.isArray(item.subtasks) && item.subtasks.length > 0) {
@@ -1660,16 +2429,19 @@ export async function applyUnifiedStagingToFirestore() {
                         batch.update(window.getNiptoCollection('custom_tasks').doc(id), updates);
                         hasBatchOps = true;
                     }
+                    expandCategoryOnReactivation(item.type || 'todo', catVal);
+                    updatedCount++;
                 }
-                expandCategoryOnReactivation(item.type || 'todo', catVal);
-                updatedCount++;
             }
         }
 
         if (hasBatchOps) {
             await batch.commit();
         }
-        showToast("unified_ok", `Applied ${selected.length} changes (${createdCount} added, ${updatedCount} updated, ${completedCount} completed, ${deletedCount} deleted)!`, 0, "");
+        const summaryToastParts = [`${createdCount} added`];
+        if (quickCompletedCount > 0) summaryToastParts.push(`${quickCompletedCount} quick-logged`);
+        summaryToastParts.push(`${updatedCount} updated`, `${completedCount} completed`, `${deletedCount} deleted`);
+        showToast("unified_ok", `Applied ${selected.length} changes (${summaryToastParts.join(', ')})!`, 0, "");
         clearBrainDumpStaging();
         const inputEl = document.getElementById('brainDumpInput');
         if (inputEl) inputEl.value = "";
@@ -2530,21 +3302,26 @@ export async function executeBulkAction(actionType) {
         renderTodoTasks();
         updateLeaderboardUI();
     } else if (actionType === 'assign') {
-        const userPrompt = prompt("Assign to which user? Enter name (Alyssa, Devyn, Carrina, Kenny, Ayden, DJ) or 'Anyone':", "Anyone");
+        const userPrompt = prompt("Assign to who? Enter name(s) separated by commas (Alyssa, Devyn, Carrina, Kenny, Ayden, DJ), 'the boys', 'the adults', or 'Anyone':", "Anyone");
         if (!userPrompt) return;
-        const assignees = [];
-        if (userPrompt.toLowerCase() !== 'anyone') {
-            const matched = ALL_USERS.find(u => u.name.toLowerCase() === userPrompt.trim().toLowerCase());
-            if (matched) assignees.push(matched.uid);
-            else { alert("User not recognized."); return; }
+        const cleanPrompt = userPrompt.trim();
+        const isAnyonePrompt = /^anyone$/i.test(cleanPrompt);
+        const actor = getCurrentActorContext();
+        const selfName = actor.activeUserObj ? actor.activeUserObj.name : '';
+        const parsedNames = isAnyonePrompt ? [] : (normalizeStagingAssignees(cleanPrompt, selfName) || []);
+        if (!isAnyonePrompt && parsedNames.length === 0) {
+            alert("User(s) not recognized. Try names like 'DJ, Ayden', 'the boys', 'the adults', or 'Anyone'.");
+            return;
         }
+        const assignees = resolveStagingAssigneeUids({ assignees: parsedNames });
+        const label = assignees.length > 0 ? parsedNames.join(', ') : 'Anyone';
         const batch = window.db.batch();
         todoIds.forEach(id => batch.update(window.getNiptoCollection('custom_tasks').doc(id), { assignees, updatedAt: nowIso }));
         routineIds.forEach(id => batch.update(window.getNiptoCollection('routines').doc(id), { assignees, updatedAt: nowIso }));
         await batch.commit();
         state.selectedTodoIds.clear();
         state.selectedRoutineIds.clear();
-        showToast("bulk_assign", `Reassigned ${total} items to ${userPrompt}.`, 0, "");
+        showToast("bulk_assign", `Reassigned ${total} items to ${label}.`, 0, "");
         await api.loadRoutinesFromFirestore();
         renderBulkTriageList();
         renderTodoTasks();
@@ -2630,6 +3407,10 @@ if (typeof window !== 'undefined') {
     window.rawLineByLineAdd = rawLineByLineAdd;
     window.renderBrainDumpStaging = renderBrainDumpStaging;
     window.updateStagingItem = updateStagingItem;
+    window.toggleStagingAssignee = toggleStagingAssignee;
+    window.toggleStagingAssigneeGroup = toggleStagingAssigneeGroup;
+    window.setStagingAssigneeMode = setStagingAssigneeMode;
+    window.toggleStagingQuickComplete = toggleStagingQuickComplete;
     window.updateStagingRoutineSchedule = updateStagingRoutineSchedule;
     window.deleteStagingItem = deleteStagingItem;
     window.addSubtaskToStaging = addSubtaskToStaging;
