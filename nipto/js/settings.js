@@ -21,10 +21,7 @@ export function openSettingsModal() {
 
     if (geminiInput) geminiInput.value = cfg.geminiApiKey || '';
 
-    let currentModel = (cfg.geminiModel || DEFAULT_GEMINI_MODEL).trim();
-    if (!currentModel || /(carbon|neon|argon|pro|ultra|genie|2\.5)/i.test(currentModel)) {
-        currentModel = DEFAULT_GEMINI_MODEL;
-    }
+    const currentModel = (cfg.geminiModel || DEFAULT_GEMINI_MODEL).trim() || DEFAULT_GEMINI_MODEL;
     if (geminiModelInput) geminiModelInput.value = currentModel;
 
     if (haInput) {
@@ -77,10 +74,7 @@ export function closeSettingsModal() {
 
 export async function saveSettingsModal() {
     const geminiKey = document.getElementById('settingGeminiApiKey')?.value.trim() || '';
-    let geminiModel = document.getElementById('settingGeminiModel')?.value.trim() || DEFAULT_GEMINI_MODEL;
-    if (!geminiModel || /(carbon|neon|argon|pro|ultra|genie|2\.5)/i.test(geminiModel)) {
-        geminiModel = DEFAULT_GEMINI_MODEL;
-    }
+    const geminiModel = document.getElementById('settingGeminiModel')?.value.trim() || DEFAULT_GEMINI_MODEL;
     const haWebhook = document.getElementById('settingHaWebhookUrl')?.value.trim() || '';
 
     const newIntegrations = {
@@ -130,7 +124,7 @@ export async function saveSettingsModal() {
     }
 }
 
-// Verifies API Key & Model with automatic free-tier model discovery/fallback
+// Verifies API Key & Model with automatic model discovery/fallback
 export async function testGeminiConnection() {
     const keyInput = document.getElementById('settingGeminiApiKey');
     const modelInput = document.getElementById('settingGeminiModel');
@@ -149,7 +143,7 @@ export async function testGeminiConnection() {
     }
 
     let model = (modelInput?.value || state.integrationsConfig?.geminiModel || DEFAULT_GEMINI_MODEL).trim();
-    if (!model || /(carbon|neon|argon|pro|ultra|genie|2\.5)/i.test(model)) {
+    if (!model) {
         model = DEFAULT_GEMINI_MODEL;
         if (modelInput) modelInput.value = model;
     }

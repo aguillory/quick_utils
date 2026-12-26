@@ -1,5 +1,5 @@
 // niptoTasks.js
-// Nipto task logging, the main task grid, pinned tasks, and the points dropdown.
+// Nipto task logging, the main task grid, pinned tasks, and quick add points.
 import { state, ALL_USERS } from './state.js';
 import * as api from './api.js';
 import { showToast } from './toast.js';
@@ -10,6 +10,8 @@ import { enableDragSort } from './dragSort.js';
 import { getLocalTodayKey } from './utils.js';
 
 let isSubmittingQuickAdd = false;
+let selectedQuickAddTaskUid = '';
+let quickAddEscHandler = null;
 
 function isQuickAddCategory(cat) {
     return cat === '\u26A1 Quick Add' || cat === '&#x26A1; Quick Add';
@@ -269,13 +271,8 @@ export async function logPinnedTask(btnElement, taskUid, taskName) {
     await logTask(btnElement, taskUid, taskName);
 }
 
-// Populates the "points" dropdown and quick pills from synced "Assigned task" entries.
-export function populateTaskPointsSelect(selectedValue = '', elementId = 'taskPoints') {
-    const select = document.getElementById(elementId);
-    if (!select) return;
-    select.innerHTML = '<option value="">-- Select Points --</option>';
-    if (!state.tasks || state.tasks.length === 0) return;
-
+function getQuickAddPointTasks() {
+    if (!state.tasks || state.tasks.length === 0) return [];
     let pointTasks = state.tasks.filter(t =>
         t.name &&
         t.name.toLowerCase().startsWith('assigned task') &&
@@ -292,37 +289,65 @@ export function populateTaskPointsSelect(selectedValue = '', elementId = 'taskPo
     if (pointTasks.length === 0) {
         pointTasks = state.tasks.filter(t => t.value && t.value > 0);
     }
-    pointTasks.sort((a, b) => (a.value || 0) - (b.value || 0));
+    return [...pointTasks].sort((a, b) => (a.value || 0) - (b.value || 0));
+}
 
+function selectQuickAddPointTask(taskUid) {
+    selectedQuickAddTaskUid = taskUid || '';
+    const container = document.getElementById('quickAddPillsContainer');
+    if (!container) return;
+    container.querySelectorAll('.qa-point-pill').forEach(pill => {
+        const isSelected = Boolean(selectedQuickAddTaskUid) && pill.dataset.taskUid === selectedQuickAddTaskUid;
+        pill.classList.toggle('active', isSelected);
+        pill.setAttribute('aria-pressed', String(isSelected));
+    });
+}
+
+// Populates quick add point buttons (or a legacy points select element) from synced "Assigned task" entries.
+export function populateTaskPointsSelect(selectedValue = '', elementId = 'taskPoints') {
+    const pointTasks = getQuickAddPointTasks();
+
+    if (elementId === 'quickAddPoints') {
+        const pillsContainer = document.getElementById('quickAddPillsContainer');
+        if (!pillsContainer) return;
+        pillsContainer.innerHTML = '';
+
+        if (pointTasks.length === 0) {
+            selectedQuickAddTaskUid = '';
+            const emptyMsg = document.createElement('div');
+            emptyMsg.style.cssText = 'font-size: 13px; color: var(--text-muted); font-style: italic;';
+            emptyMsg.textContent = 'No point values synced yet. Sync Nipto chores in Settings.';
+            pillsContainer.appendChild(emptyMsg);
+            return;
+        }
+
+        const matchedTask = selectedValue ? pointTasks.find(t => t.uid === selectedValue) : null;
+        const defaultTask = matchedTask || pointTasks.find(t => Number(t.value) === 5) || pointTasks[0];
+        const defaultUid = defaultTask ? defaultTask.uid : '';
+
+        pointTasks.forEach(t => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'qa-point-pill';
+            btn.dataset.taskUid = t.uid;
+            btn.dataset.points = String(t.value);
+            btn.textContent = `+${t.value} pts`;
+            btn.setAttribute('aria-pressed', 'false');
+            btn.onclick = () => selectQuickAddPointTask(t.uid);
+            pillsContainer.appendChild(btn);
+        });
+
+        selectQuickAddPointTask(defaultUid);
+        return;
+    }
+
+    const select = document.getElementById(elementId);
+    if (!select) return;
+    select.innerHTML = '<option value="">-- Select Points --</option>';
     pointTasks.forEach(t => {
         const selected = (t.uid === selectedValue) ? 'selected' : '';
         select.innerHTML += `<option value="${t.uid}" ${selected}>${t.value} Points (${t.name})</option>`;
     });
-
-    if (elementId === 'quickAddPoints') {
-        const pillsContainer = document.getElementById('quickAddPillsContainer');
-        if (pillsContainer) {
-            pillsContainer.innerHTML = '';
-            pointTasks.forEach(t => {
-                const btn = document.createElement('button');
-                btn.type = 'button';
-                btn.className = 'qa-point-pill' + (t.uid === selectedValue ? ' active' : '');
-                btn.innerText = `+${t.value} pts`;
-                btn.onclick = () => {
-                    select.value = t.uid;
-                    document.querySelectorAll('.qa-point-pill').forEach(p => p.classList.remove('active'));
-                    btn.classList.add('active');
-                };
-                pillsContainer.appendChild(btn);
-            });
-            select.onchange = () => {
-                const val = select.value;
-                document.querySelectorAll('.qa-point-pill').forEach((p, idx) => {
-                    p.classList.toggle('active', pointTasks[idx] && pointTasks[idx].uid === val);
-                });
-            };
-        }
-    }
 }
 
 // Renders the main Nipto task grid, grouped and ordered by category.
@@ -704,18 +729,24 @@ export function openQuickAddModal() {
     modal.style.display = 'flex';
     if (descInput) setTimeout(() => descInput.focus(), 50);
 
-    const escHandler = (e) => {
+    if (quickAddEscHandler) {
+        document.removeEventListener('keydown', quickAddEscHandler);
+    }
+    quickAddEscHandler = (e) => {
         if (e.key === 'Escape') {
             closeQuickAddModal();
-            document.removeEventListener('keydown', escHandler);
         }
     };
-    document.addEventListener('keydown', escHandler);
+    document.addEventListener('keydown', quickAddEscHandler);
 }
 
 export function closeQuickAddModal() {
     const modal = document.getElementById('quickAddModal');
     if (modal) modal.style.display = 'none';
+    if (quickAddEscHandler) {
+        document.removeEventListener('keydown', quickAddEscHandler);
+        quickAddEscHandler = null;
+    }
 }
 
 export function populateQuickAddUsers() {
@@ -743,7 +774,6 @@ export async function submitQuickAdd() {
     if (isSubmittingQuickAdd || (submitBtn && submitBtn.disabled)) return;
 
     const descInput = document.getElementById('quickAddDesc');
-    const pointsSelect = document.getElementById('quickAddPoints');
 
     const description = descInput ? descInput.value.trim() : '';
     if (!description) {
@@ -752,10 +782,11 @@ export async function submitQuickAdd() {
         return;
     }
 
-    const linkedNiptoTask = pointsSelect ? pointsSelect.value : '';
+    const linkedNiptoTask = selectedQuickAddTaskUid;
     if (!linkedNiptoTask) {
         alert("Please select the number of points to award.");
-        if (pointsSelect) pointsSelect.focus();
+        const firstPill = document.querySelector('#quickAddPillsContainer .qa-point-pill');
+        if (firstPill) firstPill.focus();
         return;
     }
 
@@ -830,6 +861,8 @@ export async function submitQuickAdd() {
 
         await updateLeaderboardUI();
         showToast(linkedNiptoTask, description, pointsPerUser, doerNames);
+        if (descInput) descInput.value = '';
+        populateTaskPointsSelect('', 'quickAddPoints');
         closeQuickAddModal();
     } catch (error) {
         console.error("Error in submitQuickAdd:", error);

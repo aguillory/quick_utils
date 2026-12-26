@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Unified Nipto Dashboard</title>
-    <link rel="stylesheet" href="css/nipto-shared.css?v=20261221b">
+    <link rel="stylesheet" href="css/nipto-shared.css?v=20261226a">
 </head>
 <body>
 
@@ -388,6 +388,10 @@
                 <input type="text" id="settingGeminiModel" value="gemini-4-hydrogen" placeholder="gemini-4-hydrogen" list="geminiModelOptions" style="width: 100%; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border-color); font-size: 13px; box-sizing: border-box; margin-top: 4px;">
                 <datalist id="geminiModelOptions">
                     <option value="gemini-4-hydrogen"></option>
+                    <option value="gemini-4-carbon"></option>
+                    <option value="gemini-4-neon"></option>
+                    <option value="gemini-3.8-flash"></option>
+                    <option value="gemini-2.5-flash"></option>
                 </datalist>
 
                 <div style="display: flex; align-items: center; gap: 10px; margin-top: 10px; flex-wrap: wrap;">
@@ -792,10 +796,8 @@
             <label style="font-size: 13px; font-weight: bold; color: var(--text-muted);">Chore Description</label>
             <input type="text" id="quickAddDesc" placeholder="e.g. Folded laundry, cleaned gutters..." style="padding: 10px; border-radius: 6px; border: 1px solid var(--border-color); font-size: 14px;" onkeydown="if(event.key==='Enter') submitQuickAdd()">
 
-            <label style="font-size: 13px; font-weight: bold; color: var(--primary);">Points to Award</label>
-            <div id="quickAddPillsContainer" style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 4px;"></div>
-            <select id="quickAddPoints" style="padding: 8px; border-radius: 6px; border: 1px solid var(--primary); background: rgba(37, 99, 235, 0.05); font-size: 13px;">
-            </select>
+            <label id="quickAddPointsLabel" style="font-size: 13px; font-weight: bold; color: var(--primary);">Points to Award</label>
+            <div id="quickAddPillsContainer" class="qa-points-grid" role="group" aria-labelledby="quickAddPointsLabel"></div>
 
             <label style="font-size: 13px; font-weight: bold; color: var(--text-muted);">Who completed it?</label>
             <div id="quickAddUsersContainer" style="display: flex; flex-wrap: wrap; gap: 8px; background: var(--bg-color); padding: 10px; border-radius: 6px; border: 1px solid var(--border-color);">
@@ -815,7 +817,7 @@
     <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-firestore.js"></script>
     <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-auth.js"></script>
     <script src="js/firebase-config.js"></script>
-    <script type="module" src="js/dashboard.js?v=20261221b"></script>
+    <script type="module" src="js/dashboard.js?v=20261226a"></script>
 
 </body>
 </html>

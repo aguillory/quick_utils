@@ -155,7 +155,7 @@ Action Rules:
 - "delete": The user explicitly asked to delete or remove an existing todo/routine/project. Match its exact id.
 Output pure JSON array only.`;
 
-// Queries the Google AI Studio API for all eligible free-tier text generation models, ranked best-first
+// Queries the Google AI Studio API for all eligible text generation models, ranked best-first
 export async function discoverEligibleGeminiModels(apiKey) {
     const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${apiKey}`);
     if (!res.ok) {
@@ -168,7 +168,7 @@ export async function discoverEligibleGeminiModels(apiKey) {
     const eligible = models.filter(m => {
         const id = (m.name || '').replace(/^models\//, '').toLowerCase();
         const supportsGen = Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent');
-        const isExcluded = /(tts|image|imagen|veo|embed|aqa|audio|robotics|computer-use|learnlm|carbon|neon|argon|pro|ultra|genie|2\.5)/i.test(id);
+        const isExcluded = /(tts|image|imagen|veo|embed|aqa|audio|robotics|computer-use|learnlm|genie|transcribe|omni|nano-banana)/i.test(id);
         const isGemini = id.startsWith('gemini-');
         return supportsGen && isGemini && !isExcluded;
     }).map(m => (m.name || '').replace(/^models\//, ''));
@@ -255,7 +255,7 @@ async function callGeminiGenerateSingle(apiKey, model, text, customInstruction =
     return await res.json();
 }
 
-// Calls Gemini with automatic fallback across eligible free-tier models on 404, 400, 429 (quota), or 503
+// Calls Gemini with automatic fallback across eligible models on 404, 400, 429 (quota), or 503
 export async function callGeminiWithFallback(
     apiKey,
     preferredModel,
@@ -266,7 +266,7 @@ export async function callGeminiWithFallback(
     auditMeta = {}
 ) {
     let primary = (preferredModel || DEFAULT_GEMINI_MODEL).trim().replace(/^models\//, '');
-    if (!primary || /(carbon|neon|argon|pro|ultra|genie|2\.5)/i.test(primary)) {
+    if (!primary) {
         primary = DEFAULT_GEMINI_MODEL;
     }
 
@@ -328,7 +328,7 @@ export async function callGeminiWithFallback(
             throw firstErr;
         }
 
-        console.warn(`Primary Gemini model "${primary}" failed (${firstErr.message}). Discovering eligible free-tier fallback models...`);
+        console.warn(`Primary Gemini model "${primary}" failed (${firstErr.message}). Discovering eligible fallback models...`);
         if (onStatusUpdate) {
             onStatusUpdate(`Primary model (${primary}) unavailable or quota reached. Trying eligible fallback model...`);
         }
@@ -705,10 +705,7 @@ export async function parseWithGemini() {
         'the adults': expandUserGroupMembers('adults')
     };
 
-    let configuredModel = (state.integrationsConfig?.geminiModel || DEFAULT_GEMINI_MODEL).trim();
-    if (!configuredModel || /(carbon|neon|argon|pro|ultra|genie|2\.5)/i.test(configuredModel)) {
-        configuredModel = DEFAULT_GEMINI_MODEL;
-    }
+    const configuredModel = (state.integrationsConfig?.geminiModel || DEFAULT_GEMINI_MODEL).trim() || DEFAULT_GEMINI_MODEL;
 
     if (parseBtn) {
         parseBtn.disabled = true;
