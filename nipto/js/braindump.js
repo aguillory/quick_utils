@@ -6,7 +6,7 @@ import { state, ALL_USERS } from './state.js';
 import * as api from './api.js';
 import { showToast } from './toast.js';
 import { renderTodoTasks, normalizeTask, classifyTaskOwnership, expandCategoryOnReactivation } from './todos.js';
-import { renderRollingSchedule, isDailyRoutine, completeRoutineForDate, isRoutineCompletedOnDate, normalizeChoreTitle, findMatchingRoutineForChore, getRoutineCompletionForDate } from './routines.js';
+import { renderRollingSchedule, isDailyRoutine, completeRoutineForDate, isRoutineCompletedOnDate, normalizeChoreTitle, findMatchingRoutineForChore, getRoutineCompletionForDate, routineAppliesToDate } from './routines.js';
 import { rebuildCompletedToday, renderDoneTodayFeed, updateLeaderboardUI } from './leaderboard.js';
 import { saveCloudPreference } from './preferences.js';
 import {
@@ -2275,10 +2275,21 @@ export async function applyUnifiedStagingToFirestore() {
                     }
 
                     const normChoreName = normalizeChoreTitle(existingNiptoTask.name);
-                    const matchedRoutines = (state.routines || []).filter(r =>
+                    let matchedRoutines = (state.routines || []).filter(r =>
                         r.linkedNiptoTask === existingNiptoTask.uid ||
                         (normChoreName && normalizeChoreTitle(r.name) === normChoreName)
                     );
+                    if (matchedRoutines.length > 1) {
+                        const todayDateObj = new Date();
+                        const byDate = matchedRoutines.filter(r => routineAppliesToDate(r, todayDateObj));
+                        if (byDate.length > 0) matchedRoutines = byDate;
+                    }
+                    if (matchedRoutines.length > 1 && compUids.length > 0) {
+                        const byAssignee = matchedRoutines.filter(r =>
+                            Array.isArray(r.assignees) && r.assignees.some(uid => compUids.includes(uid))
+                        );
+                        if (byAssignee.length > 0) matchedRoutines = byAssignee;
+                    }
                     for (const routine of matchedRoutines) {
                         const rStatus = getRoutineCompletionForDate(routine, todayKey);
                         if (!rStatus.isDone || rStatus.withoutPoints) {
@@ -2563,7 +2574,6 @@ export async function applyUnifiedStagingToFirestore() {
         const inputEl = document.getElementById('brainDumpInput');
         if (inputEl) inputEl.value = "";
 
-        await api.loadRoutinesFromFirestore();
         rebuildCompletedToday();
         renderDoneTodayFeed();
         renderTodoTasks();
@@ -3334,7 +3344,6 @@ export async function confirmBulkCategoryModal() {
     state.selectedTodoIds.clear();
     state.selectedRoutineIds.clear();
     showToast("bulk_cat", `Updated category to "${cleanCat}" for ${total} items.`, 0, "");
-    await api.loadRoutinesFromFirestore();
     renderBulkTriageList();
     renderTodoTasks();
     renderRollingSchedule();
@@ -3362,7 +3371,6 @@ export async function executeBulkAction(actionType) {
         state.selectedTodoIds.clear();
         state.selectedRoutineIds.clear();
         showToast("bulk_del", `Deleted ${total} items.`, 0, "");
-        await api.loadRoutinesFromFirestore();
         renderBulkTriageList();
         renderTodoTasks();
         renderRollingSchedule();
@@ -3473,7 +3481,6 @@ export async function executeBulkAction(actionType) {
         state.selectedTodoIds.clear();
         state.selectedRoutineIds.clear();
         showToast("bulk_assign", `Reassigned ${total} items to ${label}.`, 0, "");
-        await api.loadRoutinesFromFirestore();
         renderBulkTriageList();
         renderTodoTasks();
         renderRollingSchedule();
@@ -3509,7 +3516,6 @@ export async function executeBulkAction(actionType) {
         state.selectedTodoIds.clear();
         state.selectedRoutineIds.clear();
         showToast("bulk_pts", `Updated points to ${pts} for ${total} items.`, 0, "");
-        await api.loadRoutinesFromFirestore();
         renderBulkTriageList();
         renderTodoTasks();
         renderRollingSchedule();
@@ -3545,7 +3551,6 @@ export async function executeBulkAction(actionType) {
         await batch.commit();
         state.selectedRoutineIds.clear();
         showToast("bulk_sched", `Updated schedule for ${routineIds.length} routines.`, 0, "");
-        await api.loadRoutinesFromFirestore();
         renderBulkTriageList();
         renderRollingSchedule();
     }

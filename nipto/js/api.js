@@ -937,6 +937,25 @@ export async function findAndDeduplicateChores(dryRun = true) {
 let isReconcilingNipto = false;
 let lastReconcileTime = 0;
 
+function selectMatchingRoutinesForNiptoActivity(routines, taskUid, userUid, actDate) {
+    let matches = (routines || []).filter(r => r && r.linkedNiptoTask === taskUid);
+    if (matches.length > 1 && userUid) {
+        const byUser = matches.filter(r => Array.isArray(r.assignees) && r.assignees.includes(userUid));
+        if (byUser.length > 0) matches = byUser;
+    }
+    if (matches.length > 1 && actDate instanceof Date && !isNaN(actDate.getTime())) {
+        const dow = actDate.getDay();
+        const byDay = matches.filter(r => {
+            const sched = (r.schedule && typeof r.schedule === 'object') ? r.schedule : null;
+            if (!sched || sched.type !== 'weekly') return true;
+            const days = Array.isArray(sched.daysOfWeek) ? sched.daysOfWeek.map(Number) : [];
+            return days.length === 0 || days.includes(dow);
+        });
+        if (byDay.length > 0) matches = byDay;
+    }
+    return matches;
+}
+
 /**
  * Reconciles external chore completions from the official Nipto app into Firestore.
  * Queries Nipto GraphQL for recent activities, cross-checks against Firestore activities_history,
@@ -1126,17 +1145,21 @@ export async function reconcileNiptoActivitiesToFirestore(force = false, lookbac
 
             // 5. Check if this activity matches a linked routine (non-generic task only)
             if (taskUid && !isGenericAssignedTask({ uid: taskUid, name: taskName })) {
-                const matchingRoutine = (state.routines || []).find(r => r.linkedNiptoTask === taskUid);
-                if (matchingRoutine) {
+                const matchingRoutines = selectMatchingRoutinesForNiptoActivity(state.routines, taskUid, userUid, actDate);
+                for (const matchingRoutine of matchingRoutines) {
                     matchingRoutine.completionsByDate = matchingRoutine.completionsByDate || {};
                     if (!matchingRoutine.completionsByDate[dateKey]) {
                         matchingRoutine.completionsByDate[dateKey] = {
                             dateKey: dateKey,
                             completedAt: actDate.toISOString(),
                             completedBy: userName,
+                            completedByName: userName,
                             completedByUid: userUid,
                             points: pts,
                             withoutPoints: false,
+                            completedByChore: true,
+                            sourceChoreType: 'nipto',
+                            sourceChoreId: taskUid,
                             niptoActivityUids: [act.uid],
                             niptoActivityUid: act.uid
                         };

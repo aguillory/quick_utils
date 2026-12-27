@@ -5,7 +5,7 @@ import * as api from './api.js';
 import { showToast } from './toast.js';
 import { updateLeaderboardUI, rebuildCompletedToday, renderDoneTodayFeed } from './leaderboard.js';
 import { saveCloudCollapsed, saveCloudPreference } from './preferences.js';
-import { renderRoutines, normalizeChoreTitle, isRoutineCompletedOnDate, getRoutineCompletionForDate, completeRoutineForDate } from './routines.js';
+import { renderRoutines, normalizeChoreTitle, isRoutineCompletedOnDate, getRoutineCompletionForDate, completeRoutineForDate, routineAppliesToDate } from './routines.js';
 import { enableDragSort } from './dragSort.js';
 import { getLocalTodayKey } from './utils.js';
 
@@ -55,10 +55,20 @@ export async function logTask(buttonElement, taskUid, taskName) {
 
         if (state.routines && taskObj && !api.isGenericAssignedTask(taskObj)) {
             const targetNormTitle = normalizeChoreTitle(taskName);
-            const matchedRoutines = state.routines.filter(r =>
+            let matchedRoutines = state.routines.filter(r =>
                 r.linkedNiptoTask === taskUid ||
                 (targetNormTitle && normalizeChoreTitle(r.name) === targetNormTitle)
             );
+            if (matchedRoutines.length > 1) {
+                const byDate = matchedRoutines.filter(r => routineAppliesToDate(r, targetDate));
+                if (byDate.length > 0) matchedRoutines = byDate;
+            }
+            if (matchedRoutines.length > 1 && state.activeUsers.length > 0) {
+                const byAssignee = matchedRoutines.filter(r =>
+                    Array.isArray(r.assignees) && r.assignees.some(uid => state.activeUsers.includes(uid))
+                );
+                if (byAssignee.length > 0) matchedRoutines = byAssignee;
+            }
 
             for (const routine of matchedRoutines) {
                 const rStatus = getRoutineCompletionForDate(routine, targetDateKey);
