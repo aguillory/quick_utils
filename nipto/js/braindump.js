@@ -110,6 +110,7 @@ Analyze every mentioned item in the ramble against CURRENT_TASKS and output a JS
     "priority": "high" | "medium" | "low",
     "frictionTag": "" | "quick" | "low_brain" | "deep_focus",
     "schedule": {"type": "daily"|"weekly", "daysOfWeek": [0,1,2,3,4,5,6], "timeOfDay": "Morning"|"Afternoon"|"Evening"|"Anytime", "points": 5},
+    "linkedNiptoTask": "matched nipto_chore id from CURRENT_TASKS if type is 'routine' and a matching repeatable nipto_chore exists (null if none or not a routine; null on update if unchanged)",
     "reason": "Short summary of why this action was proposed (e.g. 'New To-Do with 3 steps', 'Quick task - create & award 15 pts', 'Matched Nipto chore (override 15 pts)', 'New custom category', 'Increased points to 10', 'Marked completed')"
   }
 ]
@@ -140,15 +141,18 @@ Action Rules:
     - If the user says people "each" did something or "each get X points" (e.g. "the boys each get 10 pts for cleaning their rooms"), emit a separate operation per person so each receives the full X points.
 - Nipto Catalog Chore Guard ("nipto_chore"):
   - Items with "type": "nipto_chore" are repeatable catalog chores from Nipto. ONLY match them with "action": "complete" when someone already completed that chore.
+  - You MAY reference a "nipto_chore" item's exact "id" in the "linkedNiptoTask" field when creating or updating a "routine".
   - NEVER emit "update" or "delete" for a "nipto_chore". If someone asks to assign or schedule a future chore, emit "action": "create" with "type": "todo".
 - "create": Brand new open items not matching any existing open todo/routine.
   - subtasks: If the task/project has multiple steps, components, or instructions, output an array of objects {"name": "...", "points": 5..100 step 5} (default points: 5 per subtask). When subtasks is non-empty, set parent points = 0 (points are awarded per subtask).
   - type: "routine" for recurring/scheduled chores (e.g. daily animal feedings, weekly trash), "project" for big ideas/someday items, "todo" for actionable one-off tasks (default).
   - For daily routines (every day, animal feeding/watering), set schedule.type = "daily" and daysOfWeek = [0,1,2,3,4,5,6]. Only set schedule.type = "weekly" when specific days of the week (1 to 6 days) are explicitly requested.
+  - Routine linkedNiptoTask: Whenever creating a "routine", check "nipto_chore" items in CURRENT_TASKS for a matching repeatable chore (ignoring parenthetical qualifiers like "(Weekdays)" or "(Devyn)"). Set "linkedNiptoTask" to that chore's exact "id" (or null if none matches). If the user did NOT explicitly specify points when creating the routine and a linked chore matches, use the linked chore's "points".
   - points: Must ALWAYS be a multiple of 5 from 5 to 100 (5, 10, 15, ..., 100). Default to 5 if not specified; set parent points to 0 ONLY when subtasks is non-empty.
   - priority: Default to "low" when type is "project" unless the user explicitly asks for medium/high urgency; otherwise default to "medium".
   - frictionTag: "" (standard), "quick" (<5m), "low_brain", or "deep_focus".
 - "update": The user wants to modify fields on an existing open todo/routine/project (e.g. change category, change points, add subtasks, move to projects, edit title, set priority, or change schedule). Match its exact id in CURRENT_TASKS.
+  - When updating a "routine", check "nipto_chore" items in CURRENT_TASKS for a matching repeatable chore (ignoring parenthetical qualifiers like "(Weekdays)" or "(Devyn)") and set "linkedNiptoTask" to its exact "id" if the user asked to link/match it (or null if unchanged).
   - On "update", set "assignees": null unless the user explicitly asked to assign or reassign the task.
   - On "update", set "points": null unless the user explicitly mentioned a new point amount.
   - On "update", set "subtasks": null unless the user explicitly asked to add, edit, or replace subtasks.
@@ -622,6 +626,80 @@ function findExistingItemForCompletion(rawTitle, activeTodos = [], activeRoutine
     return null;
 }
 
+function getEligibleLinkedNiptoTasks() {
+    return (state.tasks || [])
+        .filter(t => t && t.uid && !api.isGenericAssignedTask(t))
+        .slice()
+        .sort((a, b) => {
+            const catCmp = String(a.category || 'General').localeCompare(String(b.category || 'General'));
+            return catCmp !== 0 ? catCmp : String(a.name || '').localeCompare(String(b.name || ''));
+        });
+}
+
+function resolveRoutineLinkedNiptoTask(rawLinked, title, existingLinkedUid = null, action = 'create') {
+    const eligibleTasks = getEligibleLinkedNiptoTasks();
+    if (eligibleTasks.length === 0) return null;
+
+    if (typeof rawLinked === 'string') {
+        const cleanRaw = rawLinked.trim();
+        if (cleanRaw) {
+            const byUid = eligibleTasks.find(t => t.uid === cleanRaw);
+            if (byUid) return byUid;
+            const normRaw = normalizeChoreTitle(cleanRaw);
+            if (normRaw) {
+                const byName = eligibleTasks.find(t => normalizeChoreTitle(t.name) === normRaw);
+                if (byName) return byName;
+            }
+        } else if (action === 'update') {
+            return null;
+        }
+    }
+
+    if (action === 'update' && (rawLinked === null || rawLinked === undefined) && existingLinkedUid) {
+        const existingMatch = eligibleTasks.find(t => t.uid === existingLinkedUid);
+        if (existingMatch) return existingMatch;
+    }
+
+    const rawTitle = String(title || '').trim();
+    if (!rawTitle) return null;
+
+    const strippedTitle = rawTitle.replace(/\s*\([^)]*\)\s*$/, '').trim();
+    const candidates = strippedTitle && strippedTitle !== rawTitle
+        ? [rawTitle, strippedTitle]
+        : [rawTitle];
+
+    for (const cand of candidates) {
+        const normCand = normalizeChoreTitle(cand);
+        if (normCand) {
+            const exact = eligibleTasks.find(t => normalizeChoreTitle(t.name) === normCand);
+            if (exact) return exact;
+        }
+    }
+
+    for (const cand of candidates) {
+        const canonCand = canonicalizeChoreMatchKey(cand);
+        if (canonCand) {
+            const fuzzy = eligibleTasks.find(t => canonicalizeChoreMatchKey(t.name) === canonCand);
+            if (fuzzy) return fuzzy;
+        }
+    }
+
+    return null;
+}
+
+function buildLinkedNiptoTaskOptionsHtml(selectedUid = '') {
+    const eligible = getEligibleLinkedNiptoTasks();
+    const opts = ['<option value="">-- None (Standalone / Match by Title) --</option>'];
+    for (const t of eligible) {
+        const cat = escapeHtml(t.category || 'General');
+        const name = escapeHtml(t.name || '');
+        const pts = Number(t.value) > 0 ? ` (+${Number(t.value)} pts)` : '';
+        const sel = selectedUid && t.uid === selectedUid ? ' selected' : '';
+        opts.push(`<option value="${escapeHtml(t.uid)}"${sel}>[${cat}] ${name}${pts}</option>`);
+    }
+    return opts.join('');
+}
+
 export async function parseWithGemini() {
     const inputEl = document.getElementById('brainDumpInput');
     const parseBtn = document.getElementById('btnParseGemini');
@@ -676,6 +754,7 @@ export async function parseWithGemini() {
         priority: r.priority || 'medium',
         assignees: mapUidsToNames(r.assignees),
         schedule: isDailyRoutine(r) ? 'daily' : 'weekly',
+        linkedNiptoTask: r.linkedNiptoTask || null,
         description: ''
     }));
 
@@ -904,6 +983,7 @@ USER BRAIN DUMP / RAMBLE:
                     priorityTouched: false,
                     frictionTag: '',
                     schedule: null,
+                    linkedNiptoTask: null,
                     reason: item.reason || 'New custom category',
                     current: null
                 };
@@ -1036,6 +1116,12 @@ USER BRAIN DUMP / RAMBLE:
                 }
             }
 
+            const isRoutineTarget = !isQuickComplete && !isNiptoChore && itemType === 'routine';
+            const linkedTaskObj = isRoutineTarget
+                ? resolveRoutineLinkedNiptoTask(item.linkedNiptoTask, item.title || (current ? current.title : ''), rawRoutine?.linkedNiptoTask || null, action)
+                : null;
+            const resolvedLinkedNiptoTask = linkedTaskObj ? linkedTaskObj.uid : null;
+
             const isContainer = !isQuickComplete && !isNiptoChore && itemType !== 'routine' && subtasks.length > 0;
             const rawPtsNum = (item.points !== null && item.points !== undefined && item.points !== '') ? Number(item.points) : NaN;
             let resolvedPoints = 5;
@@ -1063,6 +1149,12 @@ USER BRAIN DUMP / RAMBLE:
                 }
             } else if (isQuickComplete) {
                 resolvedPoints = api.clampStep5Points(item.points, 5);
+            } else if (action === 'create' && isRoutineTarget && linkedTaskObj && Number(linkedTaskObj.value) > 0) {
+                const linkedPts = api.clampStep5Points(linkedTaskObj.value, 5);
+                const isUnmentionedDefaultFive = rawPtsNum === 5 && Number(linkedTaskObj.value) !== 5 && !mentionedFiveInText;
+                const hasExplicitPts = Number.isFinite(rawPtsNum) && rawPtsNum > 0 && !isUnmentionedDefaultFive;
+                resolvedPoints = hasExplicitPts ? api.clampStep5Points(rawPtsNum, 5) : linkedPts;
+                pointsOverridden = hasExplicitPts && resolvedPoints !== linkedPts;
             } else {
                 resolvedPoints = isContainer ? 0 : api.clampStep5Points(item.points, 5);
             }
@@ -1107,6 +1199,7 @@ USER BRAIN DUMP / RAMBLE:
                 priorityTouched: Boolean(current),
                 frictionTag: resolvedFriction,
                 schedule: normalizedSched,
+                linkedNiptoTask: resolvedLinkedNiptoTask,
                 reason: matchedByTitle
                     ? (isNiptoChore ? (pointsOverridden ? `Matched Nipto chore (override ${resolvedPoints} pts)` : 'Matched Nipto chore') : 'Matched existing item by title')
                     : (pointsOverridden && action === 'complete'
@@ -1123,7 +1216,8 @@ USER BRAIN DUMP / RAMBLE:
                 title: st.title,
                 category: st.category,
                 assignee: formatStagingAssigneesSummary(st),
-                points: st.points
+                points: st.points,
+                linkedNiptoTask: st.linkedNiptoTask || null
             }));
             updateGeminiLogNonBlocking(logDocId, {
                 parsedActionCount: state.brainDumpStaging.length,
@@ -1242,6 +1336,7 @@ export function rawLineByLineAdd() {
             priority: matchedNorm ? (matchedNorm.priority || 'medium') : 'medium',
             frictionTag: matched ? (matched.frictionTag || '') : '',
             schedule: null,
+            linkedNiptoTask: null,
             reason: matched ? 'Matched existing item by title' : (finalAssignees.length > 0 ? `Raw line item (${finalAssignees.join(', ')})` : 'Raw line item'),
             current: matched ? {
                 id: matched.id,
@@ -1558,6 +1653,7 @@ export function renderBrainDumpStaging() {
         const assigneePickerHtml = buildStagingAssigneePickerHtml(item, idx);
 
         let scheduleHtml = '';
+        let linkedNiptoHtml = '';
         if (!isQuickComplete && !isNiptoChore && item.type === 'routine') {
             const isWeekly = item.schedule && item.schedule.type === 'weekly';
             scheduleHtml = '<label style="display: flex; align-items: center; gap: 4px; color: var(--text-muted);">' +
@@ -1567,6 +1663,8 @@ export function renderBrainDumpStaging() {
                 '<option value="weekly"' + (isWeekly ? ' selected' : '') + '>Weekly</option>' +
                 '</select>' +
                 '</label>';
+            const linkedOptionsHtml = buildLinkedNiptoTaskOptionsHtml(item.linkedNiptoTask || '');
+            linkedNiptoHtml = `<label style="display: flex; align-items: center; gap: 4px; color: var(--text-muted);">Nipto:<select onchange="updateStagingItem(${idx}, 'linkedNiptoTask', this.value)" style="max-width: 220px; padding: 2px 4px; font-size: 11px; border-radius: 4px; border: 1px solid var(--border-color);">${linkedOptionsHtml}</select></label>`;
         }
 
         const isContainer = !isQuickComplete && !isNiptoChore && item.type !== 'routine' && Array.isArray(item.subtasks) && item.subtasks.length > 0;
@@ -1648,6 +1746,7 @@ export function renderBrainDumpStaging() {
                 </label>
 
                 ${scheduleHtml}
+                ${linkedNiptoHtml}
             </div>
             `;
         }
@@ -1796,6 +1895,16 @@ export function updateStagingItem(index, field, value) {
         }
     } else if (field === 'priority') {
         item.priorityTouched = true;
+    } else if (field === 'linkedNiptoTask') {
+        const cleanUid = typeof value === 'string' ? value.trim() : '';
+        const matchedTask = cleanUid
+            ? (state.tasks || []).find(t => t && t.uid === cleanUid && !api.isGenericAssignedTask(t))
+            : null;
+        value = matchedTask ? matchedTask.uid : null;
+        if (matchedTask && Number(matchedTask.value) > 0) {
+            item.points = api.clampStep5Points(matchedTask.value, 5);
+            item.pointsOverridden = false;
+        }
     } else if (field === 'type') {
         if (value === 'routine') {
             if (!item.schedule) {
@@ -1809,6 +1918,15 @@ export function updateStagingItem(index, field, value) {
             if (!item.points || Number(item.points) <= 0) {
                 item.points = api.clampStep5Points(item._prevPoints, 5);
             }
+            if (!item.linkedNiptoTask) {
+                const matchedTask = resolveRoutineLinkedNiptoTask(null, item.title, null, 'create');
+                if (matchedTask) {
+                    item.linkedNiptoTask = matchedTask.uid;
+                    if (!item.pointsOverridden && Number(matchedTask.value) > 0) {
+                        item.points = api.clampStep5Points(matchedTask.value, 5);
+                    }
+                }
+            }
         } else {
             if (Array.isArray(item.subtasks) && item.subtasks.length > 0) {
                 if (Number(item.points) > 0) item._prevPoints = api.clampStep5Points(item.points, 5);
@@ -1821,7 +1939,7 @@ export function updateStagingItem(index, field, value) {
     }
 
     item[field] = value;
-    if (field === 'selected' || (field === 'points' && (item.action === 'complete' || item.action === 'quick_complete'))) {
+    if (field === 'selected' || field === 'linkedNiptoTask' || (field === 'points' && (item.action === 'complete' || item.action === 'quick_complete'))) {
         renderBrainDumpStaging();
     }
 }
@@ -2027,7 +2145,7 @@ export async function applyUnifiedStagingToFirestore() {
                         assignees: assigneeUids,
                         schedule: scheduleData,
                         timeOfDay: scheduleData.timeOfDay,
-                        linkedNiptoTask: null,
+                        linkedNiptoTask: item.linkedNiptoTask || null,
                         points: pts,
                         overdueAfterHours: 14,
                         frictionTag: item.frictionTag || '',
@@ -2341,6 +2459,7 @@ export async function applyUnifiedStagingToFirestore() {
                         ...(nextAssignees !== null ? { assignees: nextAssignees } : {}),
                         schedule: scheduleData,
                         timeOfDay: scheduleData.timeOfDay,
+                        linkedNiptoTask: item.linkedNiptoTask || null,
                         updatedAt: nowIso,
                         lastReviewedAt: nowIso
                     });
@@ -2359,6 +2478,7 @@ export async function applyUnifiedStagingToFirestore() {
                             assignees: convertedAssignees,
                             schedule: scheduleData,
                             timeOfDay: scheduleData.timeOfDay,
+                            linkedNiptoTask: item.linkedNiptoTask || null,
                             points: api.clampStep5Points(item.points, 5),
                             category: catVal,
                             priority: item.priority || 'medium',
@@ -2531,6 +2651,31 @@ export async function updateInlineTaskField(sourceType, id, field, value) {
     }
     try {
         if (sourceType === 'routine') {
+            if (field === 'linkedNiptoTask') {
+                const cleanUid = typeof value === 'string' ? value.trim() : '';
+                const matchedTask = cleanUid
+                    ? (state.tasks || []).find(t => t && t.uid === cleanUid && !api.isGenericAssignedTask(t))
+                    : null;
+                const linkedUid = matchedTask ? matchedTask.uid : null;
+                const updates = {
+                    linkedNiptoTask: linkedUid,
+                    updatedAt: nowIso,
+                    lastReviewedAt: nowIso
+                };
+                if (matchedTask && Number(matchedTask.value) > 0) {
+                    updates.points = api.clampStep5Points(matchedTask.value, 5);
+                }
+                await api.updateFirestoreDocument('routines', id, updates);
+                const r = state.routines?.find(item => item.uid === id);
+                if (r) {
+                    Object.assign(r, updates);
+                }
+                showToast("inline_ok", linkedUid ? `Linked Nipto chore!` : `Unlinked Nipto chore!`, 0, "");
+                renderTodoTasks();
+                renderBulkTriageList();
+                renderRollingSchedule();
+                return;
+            }
             await api.updateFirestoreDocument('routines', id, {
                 [field]: value,
                 updatedAt: nowIso,
@@ -2872,6 +3017,8 @@ export function renderBulkTriageList() {
             style: 'width: 120px;'
         });
 
+        const linkedOptionsHtml = buildLinkedNiptoTaskOptionsHtml(r.linkedNiptoTask || '');
+
         return `
         <div class="bulk-triage-row" style="display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: 6px; border-bottom: 1px solid var(--border-color); background: ${isChecked ? 'rgba(37, 99, 235, 0.05)' : (isDoneToday ? 'var(--bg-color)' : 'transparent')}; opacity: ${isDoneToday ? 0.7 : 1};">
             <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
@@ -2918,6 +3065,13 @@ export function renderBulkTriageList() {
                     <span>Cat:</span>
                     ${catCombobox}
                 </div>
+
+                <label style="display: flex; align-items: center; gap: 3px; font-size: 11px; color: var(--text-muted);">
+                    Nipto:
+                    <select onchange="updateInlineTaskField('routine', '${r.uid}', 'linkedNiptoTask', this.value)" style="max-width: 190px; padding: 2px 5px; font-size: 11px; border-radius: 4px; border: 1px solid var(--border-color);">
+                        ${linkedOptionsHtml}
+                    </select>
+                </label>
 
                 <span style="font-size: 10px; color: var(--text-muted);">
                     ${escapeHtml(r.timeOfDay || 'Anytime')}

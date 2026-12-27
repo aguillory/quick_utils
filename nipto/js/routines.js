@@ -687,7 +687,7 @@ export function renderRollingSchedule() {
                     <div class="routine-row-info">
                         <div class="routine-row-title-line">
                             <span class="missed-day-badge">${item.dayName}</span>
-                            <span class="routine-row-name">${escapeHtml(r.name)}</span>
+                            <span class="routine-row-name" title="${escapeHtml(r.name)}">${escapeHtml(r.name)}</span>
                         </div>
                         <div class="routine-row-meta">
                             ${assigneesLabel}
@@ -746,7 +746,7 @@ export function renderRollingSchedule() {
                 </button>
                 <div class="routine-row-info">
                     <div class="routine-row-title-line">
-                        <span class="routine-row-name ${isDone ? 'completed-text' : ''}">${escapeHtml(r.name)}</span>
+                        <span class="routine-row-name ${isDone ? 'completed-text' : ''}" title="${escapeHtml(r.name)}">${escapeHtml(r.name)}</span>
                     </div>
                     <div class="routine-row-meta">
                         ${assigneesLabel}
@@ -815,7 +815,7 @@ export function renderRollingSchedule() {
                     <span class="upcoming-day-badge">${item.dayName}</span>
                     <div class="routine-row-info">
                         <div class="routine-row-title-line">
-                            <span class="routine-row-name">${escapeHtml(r.name)}</span>
+                            <span class="routine-row-name" title="${escapeHtml(r.name)}">${escapeHtml(r.name)}</span>
                         </div>
                         <div class="routine-row-meta">
                             ${assigneesLabel}

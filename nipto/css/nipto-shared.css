@@ -212,6 +212,20 @@ h2 { font-size: 24px; margin-bottom: 5px; }
     box-sizing: border-box;
 }
 
+.main-workspace > section,
+#rollingScheduleContainer {
+    min-width: 0;
+    max-width: 100%;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.main-workspace .card {
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+}
+
 .household-hub-sidebar {
     width: 100%;
     max-width: 100%;
@@ -368,15 +382,17 @@ h2 { font-size: 24px; margin-bottom: 5px; }
 
 .routine-board-grid {
     display: grid;
-    grid-template-columns: 1fr 1.15fr 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1fr);
     gap: 12px;
     width: 100%;
+    min-width: 0;
+    max-width: 100%;
     box-sizing: border-box;
 }
 
 @media (max-width: 900px) {
     .routine-board-grid {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
         gap: 14px;
     }
 }
@@ -388,6 +404,9 @@ h2 { font-size: 24px; margin-bottom: 5px; }
     padding: 10px 12px;
     display: flex;
     flex-direction: column;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
     min-height: 220px;
     box-sizing: border-box;
     transition: all 0.15s ease;
@@ -403,6 +422,9 @@ h2 { font-size: 24px; margin-bottom: 5px; }
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-width: 0;
     border-bottom: 1px solid var(--border-color);
     padding-bottom: 8px;
     margin-bottom: 8px;
@@ -456,6 +478,7 @@ h2 { font-size: 24px; margin-bottom: 5px; }
     flex-direction: column;
     gap: 6px;
     flex: 1;
+    min-width: 0;
 }
 
 .routine-board-row {
@@ -466,6 +489,8 @@ h2 { font-size: 24px; margin-bottom: 5px; }
     display: flex;
     align-items: center;
     gap: 8px;
+    min-width: 0;
+    max-width: 100%;
     box-sizing: border-box;
     transition: all 0.15s ease;
 }
@@ -492,15 +517,20 @@ h2 { font-size: 24px; margin-bottom: 5px; }
     display: flex;
     align-items: center;
     gap: 6px;
+    min-width: 0;
+    max-width: 100%;
+    flex-wrap: wrap;
 }
 
 .routine-row-name {
     font-size: 12px;
     font-weight: 700;
     color: var(--text-main);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    min-width: 0;
+    overflow-wrap: break-word;
+    word-break: break-word;
+    white-space: normal;
+    line-height: 1.25;
 }
 
 .routine-row-name.completed-text {
